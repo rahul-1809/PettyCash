@@ -133,78 +133,45 @@ def get_monthly_report_data(month_str: str, cash_account_id: str = "system-main-
             f"SELECT current_balance FROM cash_account_balances WHERE cash_account_id={marker}",
             (cash_account_id,),
         ).fetchone()
+        # 1 & 2. Single-pass conditional aggregation for initial balance & prior-month opening balance
+        le_agg = connection.execute(
+            f"""
+            SELECT
+                COALESCE(SUM(CASE WHEN entry_type='RECEIPT' THEN amount ELSE 0 END), 0) AS all_receipts,
+                COALESCE(SUM(CASE WHEN entry_type='PAYMENT' THEN amount ELSE 0 END), 0) AS all_payments,
+                COALESCE(SUM(CASE WHEN entry_type='RECEIPT' AND effective_date < {marker} THEN amount ELSE 0 END), 0) AS prior_receipts,
+                COALESCE(SUM(CASE WHEN entry_type='PAYMENT' AND effective_date < {marker} THEN amount ELSE 0 END), 0) AS prior_payments
+            FROM ledger_entries
+            WHERE cash_account_id={marker} AND is_reversed=0
+            """,
+            (start_date, start_date, cash_account_id),
+        ).fetchone()
+
+        adj_agg = connection.execute(
+            f"""
+            SELECT
+                COALESCE(SUM(CASE WHEN direction='INFLOW' THEN amount ELSE 0 END), 0) AS all_adj_in,
+                COALESCE(SUM(CASE WHEN direction='OUTFLOW' THEN amount ELSE 0 END), 0) AS all_adj_out,
+                COALESCE(SUM(CASE WHEN direction='INFLOW' AND effective_date < {marker} THEN amount ELSE 0 END), 0) AS prior_adj_in,
+                COALESCE(SUM(CASE WHEN direction='OUTFLOW' AND effective_date < {marker} THEN amount ELSE 0 END), 0) AS prior_adj_out
+            FROM ledger_adjustments
+            WHERE cash_account_id={marker}
+            """,
+            (start_date, start_date, cash_account_id),
+        ).fetchone()
+
         if initial_account_balance == 0 and bal_row:
-            # Reconcile base initial balance from current balance minus net ledger movements
-            all_receipts = Decimal(str(_scalar(connection.execute(
-                f"SELECT COALESCE(SUM(amount), 0) FROM ledger_entries WHERE cash_account_id={marker} AND entry_type='RECEIPT' AND is_reversed=0",
-                (cash_account_id,),
-            ).fetchone())))
-            all_payments = Decimal(str(_scalar(connection.execute(
-                f"SELECT COALESCE(SUM(amount), 0) FROM ledger_entries WHERE cash_account_id={marker} AND entry_type='PAYMENT' AND is_reversed=0",
-                (cash_account_id,),
-            ).fetchone())))
-            all_adj_in = Decimal(str(_scalar(connection.execute(
-                f"SELECT COALESCE(SUM(amount), 0) FROM ledger_adjustments WHERE cash_account_id={marker} AND direction='INFLOW'",
-                (cash_account_id,),
-            ).fetchone())))
-            all_adj_out = Decimal(str(_scalar(connection.execute(
-                f"SELECT COALESCE(SUM(amount), 0) FROM ledger_adjustments WHERE cash_account_id={marker} AND direction='OUTFLOW'",
-                (cash_account_id,),
-            ).fetchone())))
+            all_receipts = Decimal(str(le_agg["all_receipts"]))
+            all_payments = Decimal(str(le_agg["all_payments"]))
+            all_adj_in = Decimal(str(adj_agg["all_adj_in"]))
+            all_adj_out = Decimal(str(adj_agg["all_adj_out"]))
             cur_bal = Decimal(str(bal_row["current_balance"]))
             initial_account_balance = cur_bal - (all_receipts + all_adj_in) + (all_payments + all_adj_out)
 
-        # 2. Prior movements before start_date to determine opening balance for this month
-        prior_receipts_row = connection.execute(
-            f"""
-            SELECT COALESCE(SUM(amount), 0)
-            FROM ledger_entries
-            WHERE cash_account_id={marker}
-              AND effective_date < {marker}
-              AND entry_type = 'RECEIPT'
-              AND is_reversed = 0
-            """,
-            (cash_account_id, start_date),
-        ).fetchone()
-        prior_receipts = Decimal(str(_scalar(prior_receipts_row)))
-
-        prior_payments_row = connection.execute(
-            f"""
-            SELECT COALESCE(SUM(amount), 0)
-            FROM ledger_entries
-            WHERE cash_account_id={marker}
-              AND effective_date < {marker}
-              AND entry_type = 'PAYMENT'
-              AND is_reversed = 0
-            """,
-            (cash_account_id, start_date),
-        ).fetchone()
-        prior_payments = Decimal(str(_scalar(prior_payments_row)))
-
-        # Prior adjustments
-        prior_adj_in_row = connection.execute(
-            f"""
-            SELECT COALESCE(SUM(amount), 0)
-            FROM ledger_adjustments
-            WHERE cash_account_id={marker}
-              AND effective_date < {marker}
-              AND direction = 'INFLOW'
-            """,
-            (cash_account_id, start_date),
-        ).fetchone()
-        prior_adj_in = Decimal(str(_scalar(prior_adj_in_row)))
-
-        prior_adj_out_row = connection.execute(
-            f"""
-            SELECT COALESCE(SUM(amount), 0)
-            FROM ledger_adjustments
-            WHERE cash_account_id={marker}
-              AND effective_date < {marker}
-              AND direction = 'OUTFLOW'
-            """,
-            (cash_account_id, start_date),
-        ).fetchone()
-        prior_adj_out = Decimal(str(_scalar(prior_adj_out_row)))
+        prior_receipts = Decimal(str(le_agg["prior_receipts"]))
+        prior_payments = Decimal(str(le_agg["prior_payments"]))
+        prior_adj_in = Decimal(str(adj_agg["prior_adj_in"]))
+        prior_adj_out = Decimal(str(adj_agg["prior_adj_out"]))
 
         opening_balance = initial_account_balance + prior_receipts + prior_adj_in - prior_payments - prior_adj_out
 
@@ -250,7 +217,7 @@ def get_monthly_report_data(month_str: str, cash_account_id: str = "system-main-
             files_rows = connection.execute(
                 f"""
                 SELECT s.id, s.request_id, s.storage_key, s.original_filename,
-                       s.size_bytes, s.created_at, s.file_data, u.username AS uploaded_by_username
+                       s.size_bytes, s.created_at, u.username AS uploaded_by_username
                 FROM supporting_files s
                 LEFT JOIN users u ON u.id = s.uploaded_by
                 WHERE s.request_id IN ({placeholders})
