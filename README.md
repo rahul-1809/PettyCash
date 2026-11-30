@@ -152,7 +152,7 @@ sequenceDiagram
 | **Excel Engine** | OpenPyXL, Pandas |
 | **Auth & Security** | BCrypt password hashing, `HttpOnly` cookie sessions, DB-persisted login lockout, CSP/HSTS headers |
 | **Notifications** | Persistent `email_outbox` worker via Resend HTTPS API (or SMTP fallback), in-app alerts |
-| **Deployment** | Non-root multi-stage Docker build, Render Blueprint (`render.yaml`, Starter plan) |
+| **Deployment** | Non-root multi-stage Docker build, Railway (`railway.toml`), Cloudflare R2, Resend |
 
 ---
 
@@ -217,7 +217,13 @@ UPLOAD_MAX_BYTES=10485760
 
 # Transactional Email (Resend recommended for production; SMTP optional)
 RESEND_API_KEY=re_xxxxxxxxx
-RESEND_FROM=PettyCash <noreply@yourdomain.com>
+RESEND_FROM=PettyCash <noreply@rgroup.site>
+
+# Cloudflare R2 Supporting File Storage (optional; falls back to local disk/DB if unset)
+R2_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com
+R2_BUCKET_NAME=pettycash-receipts
+R2_ACCESS_KEY_ID=
+R2_SECRET_ACCESS_KEY=
 # SMTP_HOST=smtp.gmail.com
 # SMTP_PORT=587
 # SMTP_USERNAME=your-email@gmail.com
@@ -250,29 +256,23 @@ python scripts/reset_database.py
 
 ---
 
-## Production Deployment on Render
+## Production Deployment on Railway + Cloudflare R2
 
-This project includes a multi-stage [Dockerfile](Dockerfile) and a [render.yaml](render.yaml) blueprint for one-click deployment.
+This project includes a multi-stage [Dockerfile](Dockerfile) and [railway.toml](railway.toml) configuration for deployment on Railway with PostgreSQL and Cloudflare R2 supporting-file storage.
 
 ### Steps to Deploy:
-1. Push your repository to GitHub:
-   ```bash
-   git add .
-   git commit -m "feat: production release"
-   git push origin main
-   ```
-2. In the [Render Dashboard](https://dashboard.render.com/):
-   - Click **New +** > **Web Service**.
-   - Select your GitHub repository.
-   - Select Environment: **Docker**.
-   - Health Check Path: `/health/ready`.
-3. Add the required Environment Variables in Render:
+1. Push your repository to GitHub (`git push origin main`).
+2. In **Railway**:
+   - Create a **New Project** → **Deploy from GitHub repo**.
+   - Add **PostgreSQL** (`+ New` → `Database` → `PostgreSQL`).
+   - Add a Custom Domain (`pettycash.rgroup.site`) and point a `CNAME` record in GoDaddy DNS to the Railway target.
+3. Add the required Environment Variables in Railway:
    - `APP_ENV`: `production`
-   - `DATABASE_URL`: Your Supabase PostgreSQL connection string.
-   - `ALLOWED_ORIGINS`: Comma-separated production origin(s), e.g. `https://pettycash.ajassociate.online` (do **not** use `*` when credentials are enabled).
-   - `APP_BASE_URL`: `https://pettycash.ajassociate.online` (or your Render URL).
-   - `RESEND_API_KEY` and `RESEND_FROM` (or `SMTP_*` variables if using SMTP).
-4. Click **Deploy**.
+   - `DATABASE_URL`: `${{Postgres.DATABASE_URL}}`
+   - `ALLOWED_ORIGINS`: `https://pettycash.rgroup.site`
+   - `APP_BASE_URL`: `https://pettycash.rgroup.site`
+   - `RESEND_API_KEY` and `RESEND_FROM` (`PettyCash <noreply@rgroup.site>`)
+   - `R2_ENDPOINT_URL`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
 
 ---
 

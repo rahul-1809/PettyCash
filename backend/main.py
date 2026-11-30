@@ -353,11 +353,11 @@ if _is_prod:
         if o != "*" and "localhost" not in o and "127.0.0.1" not in o
     ]
     if not _parsed_origins:
-        _parsed_origins = ["https://pettycash.ajassociate.online"]
+        _parsed_origins = ["https://pettycash.rgroup.site"]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_parsed_origins or ["https://pettycash.ajassociate.online"],
+    allow_origins=_parsed_origins or ["https://pettycash.rgroup.site"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

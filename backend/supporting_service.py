@@ -2,11 +2,15 @@
 
 import base64
 import hashlib
+import logging
 import os
 import re
 import secrets
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger("petty_cash.app")
 
 try:
     from backend import database
@@ -35,6 +39,79 @@ def storage_root() -> Path:
     ))
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+def _r2_config() -> dict:
+    return {
+        "endpoint_url": os.getenv("R2_ENDPOINT_URL", "").strip(),
+        "bucket_name": os.getenv("R2_BUCKET_NAME", "").strip(),
+        "access_key_id": os.getenv("R2_ACCESS_KEY_ID", "").strip(),
+        "secret_access_key": os.getenv("R2_SECRET_ACCESS_KEY", "").strip(),
+    }
+
+
+def _r2_enabled() -> bool:
+    cfg = _r2_config()
+    return all(cfg.values())
+
+
+def _get_r2_client():
+    import boto3
+    from botocore.config import Config
+
+    cfg = _r2_config()
+    return boto3.client(
+        "s3",
+        endpoint_url=cfg["endpoint_url"],
+        aws_access_key_id=cfg["access_key_id"],
+        aws_secret_access_key=cfg["secret_access_key"],
+        region_name="auto",
+        config=Config(signature_version="s3v4"),
+    )
+
+
+def read_supporting_bytes(
+    storage_key: str,
+    file_id: Optional[str] = None,
+    inline_b64: Optional[str] = None,
+) -> Optional[bytes]:
+    """Read supporting file bytes from local disk cache, Cloudflare R2, or DB fallback."""
+    path = storage_root() / storage_key
+    if path.is_file():
+        return path.read_bytes()
+
+    file_bytes: Optional[bytes] = None
+    if _r2_enabled():
+        try:
+            client = _get_r2_client()
+            resp = client.get_object(Bucket=_r2_config()["bucket_name"], Key=storage_key)
+            file_bytes = resp["Body"].read()
+        except Exception as exc:
+            logger.warning(f"R2 fetch failed for key '{storage_key}': {exc}")
+
+    if not file_bytes and inline_b64:
+        try:
+            file_bytes = base64.b64decode(inline_b64)
+        except Exception:
+            file_bytes = None
+
+    if not file_bytes and file_id:
+        marker = database._placeholder()
+        with database.get_connection() as conn:
+            f_row = conn.execute(
+                f"SELECT file_data FROM supporting_files WHERE id={marker}",
+                (file_id,),
+            ).fetchone()
+            if f_row and f_row.get("file_data"):
+                try:
+                    file_bytes = base64.b64decode(f_row["file_data"])
+                except Exception:
+                    file_bytes = None
+
+    if file_bytes:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(file_bytes)
+    return file_bytes
 
 
 def _validate_file(filename: str, content_type: str, content: bytes) -> str:
@@ -71,7 +148,13 @@ def upload_supporting_file(
     original_filename = _validate_file(filename, content_type, content)
     marker = database._placeholder()
     file_id = secrets.token_urlsafe(18)
-    storage_key = f"{file_id}{Path(original_filename).suffix.lower()}"
+    ext = Path(original_filename).suffix.lower()
+    use_r2 = _r2_enabled()
+    if use_r2:
+        now_utc = datetime.now(timezone.utc)
+        storage_key = f"receipts/{now_utc:%Y}/{now_utc:%m}/{request_id}/{file_id}{ext}"
+    else:
+        storage_key = f"{file_id}{ext}"
     checksum = hashlib.sha256(content).hexdigest()
     path = storage_root() / storage_key
 
@@ -90,8 +173,20 @@ def upload_supporting_file(
         if request["status"] not in {"APPROVED", "SUPPORTING_UPLOADED", "POSTED"}:
             raise ValueError("Supporting files can only be uploaded after approval or posting.")
         timestamp = database.now_iso()
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
-        b64_content = base64.b64encode(content).decode("ascii")
+
+        if use_r2:
+            r2_client = _get_r2_client()
+            r2_client.put_object(
+                Bucket=_r2_config()["bucket_name"],
+                Key=storage_key,
+                Body=content,
+                ContentType=ALLOWED_TYPES[ext],
+            )
+            b64_content = None
+        else:
+            b64_content = base64.b64encode(content).decode("ascii")
         try:
             connection.execute(
                 f"""
@@ -153,6 +248,14 @@ def upload_supporting_file(
             connection.commit()
         except Exception:
             path.unlink(missing_ok=True)
+            if use_r2:
+                try:
+                    _get_r2_client().delete_object(
+                        Bucket=_r2_config()["bucket_name"],
+                        Key=storage_key,
+                    )
+                except Exception:
+                    pass
             raise
 
     try:
@@ -233,6 +336,7 @@ def get_supporting_file(
         ).fetchone()
     if not row:
         raise LookupError("Supporting file not found.")
+    row = dict(row)
 
     # Access control:
     # 1. Privileged roles (Admin, Director, Finance) can access any file.
@@ -253,29 +357,12 @@ def get_supporting_file(
 
     path = storage_root() / row["storage_key"]
     if not path.is_file():
-        file_bytes = None
-        if row.get("file_data"):
-            try:
-                file_bytes = base64.b64decode(row["file_data"])
-            except Exception:
-                file_bytes = None
-
+        file_bytes = read_supporting_bytes(
+            storage_key=row["storage_key"],
+            file_id=file_id,
+            inline_b64=row.get("file_data"),
+        )
         if not file_bytes:
-            with database.get_connection() as conn:
-                f_row = conn.execute(
-                    f"SELECT file_data FROM supporting_files WHERE id={marker}",
-                    (file_id,),
-                ).fetchone()
-                if f_row and f_row.get("file_data"):
-                    try:
-                        file_bytes = base64.b64decode(f_row["file_data"])
-                    except Exception:
-                        file_bytes = None
-
-        if file_bytes:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(file_bytes)
-        else:
             raise FileNotFoundError("Supporting file is unavailable.")
     record_audit_event(
         actor_user_id=requester_id,

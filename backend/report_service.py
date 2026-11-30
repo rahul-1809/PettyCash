@@ -1121,19 +1121,17 @@ def generate_monthly_zip_bundle(month_str: str) -> io.BytesIO:
                         file_bytes = None
 
                 if not file_bytes:
-                    with database.get_connection() as conn:
-                        marker = database._placeholder()
-                        f_row = conn.execute(
-                            f"SELECT file_data FROM supporting_files WHERE id={marker}",
-                            (f["id"],),
-                        ).fetchone()
-                        if f_row and f_row.get("file_data"):
-                            try:
-                                file_bytes = base64.b64decode(f_row["file_data"])
-                                file_disk_path.parent.mkdir(parents=True, exist_ok=True)
-                                file_disk_path.write_bytes(file_bytes)
-                            except Exception:
-                                file_bytes = None
+                    try:
+                        try:
+                            from backend.supporting_service import read_supporting_bytes
+                        except ImportError:
+                            from supporting_service import read_supporting_bytes
+                        file_bytes = read_supporting_bytes(
+                            storage_key=f["storage_key"],
+                            file_id=f.get("id"),
+                        )
+                    except Exception:
+                        file_bytes = None
 
                 if file_bytes:
                     archive.writestr(archive_path, file_bytes)
