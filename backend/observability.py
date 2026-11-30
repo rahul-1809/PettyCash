@@ -11,6 +11,7 @@ Provides:
 import datetime
 import json
 import logging
+import os
 import re
 import secrets
 import threading
@@ -247,6 +248,12 @@ class CorrelationIdMiddleware(BaseHTTPMiddleware):
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["X-Frame-Options"] = "DENY"
             response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+            )
+            if os.getenv("APP_ENV", "").lower() == "production":
+                response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
 
             # Log request outcome
             log_data = {
@@ -318,7 +325,83 @@ _LOGIN_LOCKOUT_DURATION = 900.0  # 15 minutes
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """In-memory sliding-window rate limiting to prevent server / database saturation and brute-force attacks."""
+    """Sliding-window rate limiting with DB-persisted login brute-force lockout."""
+
+    @staticmethod
+    def _client_ip(request: Request) -> str:
+        forwarded_for = request.headers.get("X-Forwarded-For")
+        if forwarded_for:
+            return forwarded_for.split(",")[0].strip()
+        return request.client.host if request.client else "127.0.0.1"
+
+    @staticmethod
+    def _check_db_lockout(login_key: str, now_epoch: float) -> Optional[int]:
+        try:
+            try:
+                from backend import database
+            except ImportError:
+                import database
+            marker = database._placeholder()
+            with database.get_connection() as conn:
+                row = conn.execute(
+                    f"SELECT locked_until FROM login_rate_limits WHERE client_key={marker}",
+                    (login_key,),
+                ).fetchone()
+                if row and row["locked_until"] and now_epoch < float(row["locked_until"]):
+                    return max(1, int(float(row["locked_until"]) - now_epoch))
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _record_db_login_outcome(login_key: str, success: bool, now_epoch: float) -> None:
+        try:
+            try:
+                from backend import database
+            except ImportError:
+                import database
+            marker = database._placeholder()
+            now_iso = database.now_iso()
+            with database.get_connection() as conn:
+                if success:
+                    conn.execute(
+                        f"DELETE FROM login_rate_limits WHERE client_key={marker}",
+                        (login_key,),
+                    )
+                    conn.commit()
+                    return
+
+                row = conn.execute(
+                    f"SELECT failed_attempts, window_started_at FROM login_rate_limits WHERE client_key={marker}",
+                    (login_key,),
+                ).fetchone()
+                if not row or (now_epoch - float(row["window_started_at"])) >= _LOGIN_WINDOW:
+                    attempts = 1
+                    window_start = now_epoch
+                else:
+                    attempts = int(row["failed_attempts"]) + 1
+                    window_start = float(row["window_started_at"])
+                locked_until = (
+                    now_epoch + _LOGIN_LOCKOUT_DURATION
+                    if attempts >= _LOGIN_MAX_FAILED_ATTEMPTS
+                    else None
+                )
+                conn.execute(
+                    f"""
+                    INSERT INTO login_rate_limits
+                        (client_key, failed_attempts, window_started_at, locked_until, updated_at)
+                    VALUES ({marker}, {marker}, {marker}, {marker}, {marker})
+                    ON CONFLICT (client_key) DO UPDATE SET
+                        failed_attempts = EXCLUDED.failed_attempts,
+                        window_started_at = EXCLUDED.window_started_at,
+                        locked_until = EXCLUDED.locked_until,
+                        updated_at = EXCLUDED.updated_at
+                    """,
+                    (login_key, attempts, window_start, locked_until, now_iso),
+                )
+                conn.commit()
+        except Exception:
+            pass
 
     async def dispatch(self, request: Request, call_next) -> Response:
         path = request.url.path
@@ -331,16 +414,25 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         ):
             return await call_next(request)
 
-        client_key = request.client.host if request.client else "127.0.0.1"
+        client_key = self._client_ip(request)
         auth_header = request.headers.get("Authorization")
         if auth_header:
             client_key = f"auth:{auth_header[-16:]}"
 
         now = time.monotonic()
+        now_epoch = time.time()
 
         # Dedicated login brute-force and lockout protection (F-12)
         if path == "/api/auth/login" and request.method == "POST":
             login_key = f"login:{client_key}"
+            db_retry = self._check_db_lockout(login_key, now_epoch)
+            if db_retry is not None:
+                logger.warning(f"Login attempt rejected due to active DB lockout for {login_key}")
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": f"Account temporarily locked due to multiple failed login attempts. Retry in {db_retry} seconds."},
+                    headers={"Retry-After": str(db_retry)},
+                )
             if login_key in _LOGIN_LOCKOUTS:
                 lockout_until = _LOGIN_LOCKOUTS[login_key]
                 if now < lockout_until:
@@ -362,8 +454,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 if len(attempts) >= _LOGIN_MAX_FAILED_ATTEMPTS:
                     _LOGIN_LOCKOUTS[login_key] = now + _LOGIN_LOCKOUT_DURATION
                     logger.warning(f"Client {login_key} locked out after {len(attempts)} failed attempts.")
+                self._record_db_login_outcome(login_key, False, now_epoch)
             elif response.status_code == 200:
                 _LOGIN_ATTEMPTS.pop(login_key, None)
+                self._record_db_login_outcome(login_key, True, now_epoch)
             return response
 
         history = _RATE_LIMIT_STORE[client_key]

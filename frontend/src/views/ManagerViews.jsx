@@ -63,6 +63,8 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
   const [historyPageSize, setHistoryPageSize] = useState(10);
   const [myReqPage, setMyReqPage] = useState(1);
   const [myReqPageSize, setMyReqPageSize] = useState(10);
+  const [pendingAssignPage, setPendingAssignPage] = useState(1);
+  const [pendingAssignPageSize, setPendingAssignPageSize] = useState(10);
 
   // Decision Modal state
   const [decisionModalOpen, setDecisionModalOpen] = useState(false);
@@ -573,7 +575,12 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
                         </td>
                       </tr>
                     ) : (
-                      pendingAssignments.map((a) => (
+                      pendingAssignments
+                        .slice(
+                          (pendingAssignPage - 1) * pendingAssignPageSize,
+                          pendingAssignPage * pendingAssignPageSize
+                        )
+                        .map((a) => (
                         <tr key={a.id} className="hover:bg-slate-800/40 transition-colors">
                           <td className="p-3 font-semibold text-slate-100">{a.employee_username || 'Employee'}</td>
                           <td className="p-3 text-slate-400">{a.employee_email || '—'}</td>
@@ -605,6 +612,17 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
                   </tbody>
                 </table>
                 </div>
+                <TablePagination
+                  totalItems={pendingAssignments.length}
+                  currentPage={pendingAssignPage}
+                  pageSize={pendingAssignPageSize}
+                  onPageChange={setPendingAssignPage}
+                  onPageSizeChange={(newSize) => {
+                    setPendingAssignPageSize(newSize);
+                    setPendingAssignPage(1);
+                  }}
+                  pageSizeOptions={[10, 25, 50]}
+                />
               </div>
             </div>
           )}

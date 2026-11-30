@@ -6,15 +6,13 @@
 const API_BASE = '/api';
 
 function getAuthToken() {
-  return localStorage.getItem('pettycash_auth_token') || '';
+  return '';
 }
 
-function setAuthToken(token) {
-  if (token) {
-    localStorage.setItem('pettycash_auth_token', token);
-  } else {
-    localStorage.removeItem('pettycash_auth_token');
-  }
+function setAuthToken(_token) {
+  // Auth tokens are now stored in HttpOnly cookies set by the server.
+  // Clear any legacy token left in localStorage.
+  localStorage.removeItem('pettycash_auth_token');
 }
 
 function getCurrentUser() {
@@ -105,6 +103,7 @@ async function request(endpoint, options = {}) {
     try {
       const response = await fetch(url, {
         ...options,
+        credentials: 'include',
         headers,
         body,
       });

@@ -106,6 +106,10 @@ def list_audit_events(
 
     where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
 
+    safe_limit = min(max(1, int(limit or 100)), 1000)
+    safe_offset = max(0, int(offset or 0))
+    params.extend([safe_limit, safe_offset])
+
     query = f"""
         SELECT a.id, a.actor_user_id, u.username AS actor_username,
                a.action, a.entity_type, a.entity_id,
@@ -114,7 +118,7 @@ def list_audit_events(
         LEFT JOIN users u ON u.id = a.actor_user_id
         {where_sql}
         ORDER BY a.created_at DESC
-        LIMIT {limit} OFFSET {offset}
+        LIMIT {marker} OFFSET {marker}
     """
 
     with database.get_connection() as connection:

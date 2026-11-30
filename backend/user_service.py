@@ -180,7 +180,17 @@ def provision_user(username: str, email: str, role: str, actor_user_id: str) -> 
     )
 
 
-def list_users(include_inactive: bool = False) -> list[dict]:
+def list_users(
+    include_inactive: bool = False,
+    limit: Optional[int] = None,
+    offset: int = 0,
+) -> list[dict]:
+    marker = database._placeholder()
+    params: list = []
+    limit_sql = ""
+    if limit is not None and limit > 0:
+        limit_sql = f"LIMIT {marker} OFFSET {marker}"
+        params.extend([min(int(limit), 1000), max(0, int(offset))])
     with database.get_connection() as connection:
         where_clause = "" if include_inactive else "WHERE u.is_active = 1"
         rows = connection.execute(
@@ -190,7 +200,9 @@ def list_users(include_inactive: bool = False) -> list[dict]:
             FROM users u JOIN roles r ON r.id=u.role_id
             {where_clause}
             ORDER BY u.created_at DESC
-            """
+            {limit_sql}
+            """,
+            tuple(params),
         ).fetchall()
     return [dict(row) for row in rows]
 

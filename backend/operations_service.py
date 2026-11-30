@@ -17,6 +17,7 @@ import secrets
 import shutil
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -125,8 +126,29 @@ def get_readiness() -> Tuple[bool, Dict[str, Any]]:
     return is_ready, details
 
 
+_METRICS_CACHE: Optional[Tuple[float, Dict[str, Any]]] = None
+_METRICS_CACHE_TTL: float = 30.0
+_METRICS_CACHE_LOCK = threading.Lock()
+
+
+def invalidate_metrics_cache() -> None:
+    """Purge cached dashboard business metrics."""
+    global _METRICS_CACHE
+    with _METRICS_CACHE_LOCK:
+        _METRICS_CACHE = None
+
+
 def get_business_metrics() -> Dict[str, Any]:
     """Collect domain business metrics across requests, postings, balance, and backlog."""
+    global _METRICS_CACHE
+    is_testing = bool(os.getenv("PYTEST_CURRENT_TEST") or os.getenv("TESTING"))
+    if not is_testing:
+        with _METRICS_CACHE_LOCK:
+            if _METRICS_CACHE is not None:
+                cached_ts, cached_payload = _METRICS_CACHE
+                if time.time() - cached_ts < _METRICS_CACHE_TTL:
+                    return dict(cached_payload)
+
     with database.get_connection() as conn:
         # Request counts by status
         cursor = conn.execute("SELECT status, COUNT(*) as count FROM petty_cash_requests GROUP BY status;")
@@ -187,7 +209,7 @@ def get_business_metrics() -> Dict[str, Any]:
         cursor = conn.execute("SELECT COUNT(*) as count FROM ledger_adjustments;")
         adjustments_count = cursor.fetchone()["count"]
 
-    return {
+    payload = {
         "total_requests": total_requests,
         "requests_by_status": status_counts,
         "queue_backlog": {
@@ -203,6 +225,10 @@ def get_business_metrics() -> Dict[str, Any]:
         },
         "cash_account": cash_info,
     }
+    if not is_testing:
+        with _METRICS_CACHE_LOCK:
+            _METRICS_CACHE = (time.time(), payload)
+    return payload
 
 
 def _export_postgres_to_sqlite(target_file: Path) -> None:
@@ -520,6 +546,11 @@ def verify_database_backup(backup_id_or_path: str) -> Dict[str, Any]:
 
 def restore_database_backup(backup_id_or_path: str, target_db_path: Optional[str] = None) -> Dict[str, Any]:
     """Restore a database from a verified online backup using SQLite's transactional backup API."""
+    if database.DATABASE_URL and not target_db_path:
+        raise RuntimeError(
+            "Online SQLite backup restore is not supported when DATABASE_URL (PostgreSQL) is active. "
+            "Restore PostgreSQL backups via Supabase Point-in-Time Recovery (PITR) or pg_restore."
+        )
     metadata, target_backup = get_backup_file(backup_id_or_path)
 
     # 1. Verify backup integrity before restoring

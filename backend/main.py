@@ -320,11 +320,16 @@ OPENAPI_TAGS = [
     },
 ]
 
+_is_prod = os.getenv("APP_ENV", "").lower() == "production"
+
 app = FastAPI(
     title="Petty Cash Management API",
     version="1.0.0",
     description="Enterprise-grade Petty Cash Management System API with strict financial controls, automated workflows, and production observability.",
     openapi_tags=OPENAPI_TAGS,
+    docs_url=None if _is_prod else "/docs",
+    redoc_url=None if _is_prod else "/redoc",
+    openapi_url=None if _is_prod else "/openapi.json",
 )
 
 # Initialize structured logging
@@ -341,17 +346,19 @@ app.add_middleware(RateLimitMiddleware)
 _raw_origins = os.getenv(
     "ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8000,http://localhost:5173"
 )
-_is_prod = os.getenv("APP_ENV", "").lower() == "production"
 _parsed_origins = [orig.strip() for orig in _raw_origins.split(",") if orig.strip()]
-if _is_prod and "*" in _parsed_origins:
-    _parsed_origins = [o for o in _parsed_origins if o != "*"]
+if _is_prod:
+    _parsed_origins = [
+        o for o in _parsed_origins
+        if o != "*" and "localhost" not in o and "127.0.0.1" not in o
+    ]
     if not _parsed_origins:
         _parsed_origins = ["https://pettycash.ajassociate.online"]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_parsed_origins or ["https://pettycash.ajassociate.online"],
-    allow_credentials=False,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["X-Correlation-ID"],
@@ -650,6 +657,8 @@ def current_user(
     raw_token = None
     if credentials:
         raw_token = credentials.credentials
+    elif request.cookies.get("pettycash_auth_token"):
+        raw_token = request.cookies.get("pettycash_auth_token")
     if not raw_token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
     user = get_authenticated_user(raw_token)
@@ -665,6 +674,8 @@ def optional_current_user(
     raw_token = None
     if credentials:
         raw_token = credentials.credentials
+    elif request.cookies.get("pettycash_auth_token"):
+        raw_token = request.cookies.get("pettycash_auth_token")
     if not raw_token:
         return None
     user = get_authenticated_user(raw_token)
@@ -716,7 +727,7 @@ def bootstrap_admin(req: BootstrapAdminRequest):
 
 
 @app.post("/api/auth/login", tags=["Authentication"], summary="User login")
-def login(req: LoginRequest):
+def login(req: LoginRequest, response: Response):
     user = authenticate_user(req.email, req.password)
     if not user:
         record_audit_event(
@@ -728,6 +739,15 @@ def login(req: LoginRequest):
         raise HTTPException(status_code=401, detail="Invalid email or password.")
     token = create_auth_session(user["id"])
     user.pop("is_active", None)
+    response.set_cookie(
+        key="pettycash_auth_token",
+        value=token,
+        httponly=True,
+        secure=_is_prod,
+        samesite="lax",
+        max_age=30 * 24 * 3600,
+        path="/",
+    )
     return {"access_token": token, "token_type": "bearer", "user": user}
 
 
@@ -750,8 +770,9 @@ def api_change_password(req: ChangePasswordRequest, user: dict = Depends(current
 
 
 @app.post("/api/auth/logout", tags=["Authentication"], summary="User logout")
-def logout(user: dict = Depends(current_user)):
+def logout(response: Response, user: dict = Depends(current_user)):
     revoke_session(user["_token"])
+    response.delete_cookie(key="pettycash_auth_token", path="/")
     return {"logged_out": True}
 
 
@@ -811,8 +832,13 @@ def create_user(
 
 
 @app.get("/api/users", tags=["Users & Assignments"], summary="List users (Director & Finance)")
-def get_users(include_inactive: bool = True, _: dict = Depends(require_roles("Director", "Finance"))):
-    return list_users(include_inactive=include_inactive)
+def get_users(
+    include_inactive: bool = True,
+    limit: Optional[int] = None,
+    offset: int = 0,
+    _: dict = Depends(require_roles("Director", "Finance")),
+):
+    return list_users(include_inactive=include_inactive, limit=limit, offset=offset)
 
 
 @app.post("/api/users/{user_id}/token", tags=["Users & Assignments"], summary="Generate setup token for user (Director)")
@@ -1199,8 +1225,12 @@ def create_cash_receipt(
 
 
 @app.get("/api/company-receipts", tags=["Company Receipts"], summary="List company receipts (Finance)")
-def get_cash_receipts(admin: dict = Depends(require_roles("Finance"))):
-    return list_company_receipts(admin["id"])
+def get_cash_receipts(
+    limit: Optional[int] = None,
+    offset: int = 0,
+    admin: dict = Depends(require_roles("Finance")),
+):
+    return list_company_receipts(admin["id"], limit=limit, offset=offset)
 
 
 # ─── Petty Cash Request Lifecycle ───────────────────────────────────────────
@@ -1348,10 +1378,10 @@ def api_submit_for_posting(
 @app.get("/api/supporting-files/{file_id}/download", tags=["Supporting Files"], summary="Download supporting receipt file")
 def download_supporting_file(
     file_id: str,
-    user: Optional[dict] = Depends(optional_current_user),
+    user: dict = Depends(current_user),
 ):
-    user_id = user["id"] if user else None
-    role = user["role"] if user else None
+    user_id = user["id"]
+    role = user["role"]
     try:
         metadata, path = get_supporting_file(file_id, user_id, role)
     except LookupError as exc:
@@ -1368,7 +1398,6 @@ def download_supporting_file(
     )
 
 
-@app.post("/api/requests/{request_id}/post", tags=["Posting & Accounting"], summary="Post request to official ledger (Admin)")
 @app.post("/api/requests/{request_id}/post", tags=["Posting & Accounting"], summary="Post approved request to ledger (Finance)")
 def post_petty_cash_request(
     request_id: str,
@@ -1543,9 +1572,11 @@ def api_create_financial_period(
 
 @app.get("/api/financial-periods", tags=["Financial Controls & Periods"], summary="List financial periods (Finance)")
 def api_list_financial_periods(
+    limit: Optional[int] = None,
+    offset: int = 0,
     _: dict = Depends(require_roles("Finance")),
 ):
-    return list_financial_periods()
+    return list_financial_periods(limit=limit, offset=offset)
 
 
 @app.post("/api/financial-periods/{period_id}/close", tags=["Financial Controls & Periods"], summary="Close financial period (Finance)")
@@ -1623,9 +1654,11 @@ def api_create_cash_adjustment(
 @app.get("/api/cash-adjustments", tags=["Financial Controls & Periods"], summary="List manual balance adjustments (Finance)")
 def api_list_cash_adjustments(
     cash_account_id: str = "system-main-cash",
+    limit: Optional[int] = None,
+    offset: int = 0,
     _: dict = Depends(require_roles("Finance")),
 ):
-    return list_adjustments(cash_account_id=cash_account_id)
+    return list_adjustments(cash_account_id=cash_account_id, limit=limit, offset=offset)
 
 
 @app.post("/api/legacy-ledger/import-session/{session_id}", tags=["Legacy Ledger"], summary="Import session to isolated legacy ledger (Finance)")

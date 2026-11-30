@@ -11,12 +11,15 @@ import {
   Info,
 } from 'lucide-react';
 import { api } from '../api';
+import TablePagination from '../components/TablePagination';
 
 export default function NotificationsView({ user, addToast, onNavigate, onNotificationChanged }) {
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all'); // 'all' | 'unread' | 'read'
   const [processingId, setProcessingId] = useState(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const loadNotifications = useCallback(async () => {
     try {
@@ -121,6 +124,15 @@ export default function NotificationsView({ user, addToast, onNavigate, onNotifi
     if (filter === 'read') return !!n.read_at;
     return true;
   });
+
+  useEffect(() => {
+    setPage(1);
+  }, [filter]);
+
+  const paginatedNotifications = filteredNotifications.slice(
+    (page - 1) * pageSize,
+    page * pageSize
+  );
 
   const unreadCount = notifications.filter((n) => !n.read_at).length;
   const readCount = notifications.filter((n) => !!n.read_at).length;
@@ -273,7 +285,7 @@ export default function NotificationsView({ user, addToast, onNavigate, onNotifi
           </div>
         ) : (
           <div className="divide-y divide-slate-800/80">
-            {filteredNotifications.map((n) => {
+            {paginatedNotifications.map((n) => {
               const isUnread = !n.read_at;
               return (
                 <div
@@ -351,6 +363,17 @@ export default function NotificationsView({ user, addToast, onNavigate, onNotifi
             })}
           </div>
         )}
+        <TablePagination
+          totalItems={filteredNotifications.length}
+          currentPage={page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(newSize) => {
+            setPageSize(newSize);
+            setPage(1);
+          }}
+          pageSizeOptions={[10, 20, 50]}
+        />
       </div>
     </div>
   );

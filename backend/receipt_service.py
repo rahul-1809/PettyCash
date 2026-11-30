@@ -301,12 +301,21 @@ def create_company_receipt(
     }
 
 
-def list_company_receipts(admin_id: str) -> list[dict]:
+def list_company_receipts(
+    admin_id: str,
+    limit: Optional[int] = None,
+    offset: int = 0,
+) -> list[dict]:
     marker = database._placeholder()
+    params: list = []
+    limit_sql = ""
+    if limit is not None and limit > 0:
+        limit_sql = f"LIMIT {marker} OFFSET {marker}"
+        params.extend([min(int(limit), 1000), max(0, int(offset))])
     with database.get_connection() as connection:
         _require_admin(connection, admin_id)
         rows = connection.execute(
-            """
+            f"""
             SELECT r.id, r.cash_account_id, r.amount, r.receipt_date,
                    r.description, r.receipt_reference, r.idempotency_key,
                    r.project_id, r.ledger_id, r.category_name,
@@ -319,6 +328,8 @@ def list_company_receipts(admin_id: str) -> list[dict]:
             LEFT JOIN projects p ON p.id=r.project_id
             LEFT JOIN ledgers ld ON ld.id=r.ledger_id
             ORDER BY r.created_at DESC
-            """
+            {limit_sql}
+            """,
+            tuple(params),
         ).fetchall()
     return [dict(row) for row in rows]

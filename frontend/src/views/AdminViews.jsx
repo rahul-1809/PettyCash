@@ -94,6 +94,12 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
 
   const [errorsPage, setErrorsPage] = useState(1);
   const [errorsPageSize, setErrorsPageSize] = useState(10);
+  const [usersPage, setUsersPage] = useState(1);
+  const [usersPageSize, setUsersPageSize] = useState(10);
+  const [periodsPage, setPeriodsPage] = useState(1);
+  const [periodsPageSize, setPeriodsPageSize] = useState(10);
+  const [receiptsPage, setReceiptsPage] = useState(1);
+  const [receiptsPageSize, setReceiptsPageSize] = useState(10);
   const [userFilterStatus, setUserFilterStatus] = useState('ALL'); // 'ALL' | 'ACTIVE' | 'DEACTIVATED'
   const [financeAssignments, setFinanceAssignments] = useState([]);
   const [finAssignFinanceId, setFinAssignFinanceId] = useState('');
@@ -927,12 +933,11 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
   const handleDownloadReportDrilldown = async () => {
     if (!reportDrilldownData) return;
     try {
-      const token = localStorage.getItem('pettycash_auth_token') || '';
       const res = await fetch('/api/export-drilldown', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           project: reportDrilldownData.project,
@@ -1338,6 +1343,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                       if (userFilterStatus === 'DEACTIVATED') return u.is_active === 0;
                       return true;
                     })
+                    .slice((usersPage - 1) * usersPageSize, usersPage * usersPageSize)
                     .map((u) => (
                     <tr key={u.id} className="hover:bg-slate-800/40">
                       <td className="p-3 font-semibold text-slate-100">{u.username}</td>
@@ -1419,6 +1425,23 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
               </tbody>
             </table>
             </div>
+            <TablePagination
+              totalItems={
+                usersList.filter((u) => {
+                  if (userFilterStatus === 'ACTIVE') return u.is_active !== 0;
+                  if (userFilterStatus === 'DEACTIVATED') return u.is_active === 0;
+                  return true;
+                }).length
+              }
+              currentPage={usersPage}
+              pageSize={usersPageSize}
+              onPageChange={setUsersPage}
+              onPageSizeChange={(newSize) => {
+                setUsersPageSize(newSize);
+                setUsersPage(1);
+              }}
+              pageSizeOptions={[10, 25, 50]}
+            />
           </div>
         </div>
       )}
@@ -1886,7 +1909,9 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                       </td>
                     </tr>
                   ) : (
-                    periods.map((pd) => (
+                    periods
+                      .slice((periodsPage - 1) * periodsPageSize, periodsPage * periodsPageSize)
+                      .map((pd) => (
                       <tr key={pd.id}>
                         <td className="p-2.5 font-mono text-slate-200">
                           {pd.period_start} to {pd.period_end}
@@ -1930,6 +1955,17 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              totalItems={periods.length}
+              currentPage={periodsPage}
+              pageSize={periodsPageSize}
+              onPageChange={setPeriodsPage}
+              onPageSizeChange={(newSize) => {
+                setPeriodsPageSize(newSize);
+                setPeriodsPage(1);
+              }}
+              pageSizeOptions={[10, 25, 50]}
+            />
           </div>
         </div>
       )}
@@ -1976,7 +2012,9 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                     </td>
                   </tr>
                 ) : (
-                  receipts.map((rc) => (
+                  receipts
+                    .slice((receiptsPage - 1) * receiptsPageSize, receiptsPage * receiptsPageSize)
+                    .map((rc) => (
                     <tr key={rc.id} className="hover:bg-slate-800/40">
                       <td className="p-3 font-mono">{rc.receipt_date}</td>
                       <td className="p-3 font-medium text-slate-100">{rc.description}</td>
@@ -2020,6 +2058,17 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
               </tbody>
             </table>
             </div>
+            <TablePagination
+              totalItems={receipts.length}
+              currentPage={receiptsPage}
+              pageSize={receiptsPageSize}
+              onPageChange={setReceiptsPage}
+              onPageSizeChange={(newSize) => {
+                setReceiptsPageSize(newSize);
+                setReceiptsPage(1);
+              }}
+              pageSizeOptions={[10, 25, 50]}
+            />
           </div>
         </div>
       )}

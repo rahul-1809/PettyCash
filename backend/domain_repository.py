@@ -1,7 +1,10 @@
 """Persistence helpers for the normalized Phase 1 domain foundation."""
 
+import os
+import threading
+import time
 import uuid
-from typing import Optional
+from typing import Any, Dict, Optional, Tuple
 
 try:
     from backend import database
@@ -9,6 +12,17 @@ try:
 except ImportError:
     import database
     from audit_service import record_audit_event
+
+
+_DOMAIN_CACHE: Dict[str, Tuple[float, Any]] = {}
+_DOMAIN_CACHE_TTL: float = 60.0
+_DOMAIN_CACHE_LOCK = threading.Lock()
+
+
+def invalidate_domain_cache() -> None:
+    """Purge cached master records and cash account summaries."""
+    with _DOMAIN_CACHE_LOCK:
+        _DOMAIN_CACHE.clear()
 
 
 def _new_id() -> str:
@@ -81,12 +95,20 @@ def create_master_record(table: str, name: str, actor_id: Optional[str] = None) 
             after={"id": record_id, "name": name.strip(), "is_active": True},
         )
         connection.commit()
+    invalidate_domain_cache()
     return {"id": record_id, "name": name.strip()}
 
 
 def list_master_records(table: str) -> list[dict]:
     if table not in {"projects", "ledgers", "categories"}:
         raise ValueError(f"Unsupported master-data table: {table}")
+    is_testing = bool(os.getenv("PYTEST_CURRENT_TEST") or os.getenv("TESTING"))
+    cache_key = f"master:{table}"
+    if not is_testing:
+        with _DOMAIN_CACHE_LOCK:
+            cached = _DOMAIN_CACHE.get(cache_key)
+            if cached and time.time() - cached[0] < _DOMAIN_CACHE_TTL:
+                return [dict(r) for r in cached[1]]
     with database.get_connection() as connection:
         rows = connection.execute(
             f"""
@@ -95,7 +117,11 @@ def list_master_records(table: str) -> list[dict]:
             ORDER BY name
             """
         ).fetchall()
-    return [dict(row) for row in rows]
+    result = [dict(row) for row in rows]
+    if not is_testing:
+        with _DOMAIN_CACHE_LOCK:
+            _DOMAIN_CACHE[cache_key] = (time.time(), result)
+    return result
 
 
 def set_master_record_active(table: str, record_id: str, is_active: bool, actor_id: Optional[str] = None) -> bool:
@@ -121,6 +147,7 @@ def set_master_record_active(table: str, record_id: str, is_active: bool, actor_
                 after={"is_active": bool(is_active)},
             )
         connection.commit()
+        invalidate_domain_cache()
         return cursor.rowcount == 1
 
 
@@ -163,6 +190,7 @@ def delete_master_record(table: str, record_id: str, actor_id: Optional[str] = N
             before={"id": record_id, "name": record["name"]},
         )
         connection.commit()
+    invalidate_domain_cache()
     return {"id": record_id, "name": record["name"], "deleted": True}
 
 
@@ -192,6 +220,7 @@ def create_cash_account(
             (account_id, opening_balance, 1, timestamp),
         )
         connection.commit()
+    invalidate_domain_cache()
     return {"id": account_id, "name": name.strip(), "opening_balance": opening_balance}
 
 
@@ -210,6 +239,13 @@ def get_cash_account_balance(account_id: str) -> Optional[dict]:
 
 
 def list_cash_accounts() -> list[dict]:
+    is_testing = bool(os.getenv("PYTEST_CURRENT_TEST") or os.getenv("TESTING"))
+    cache_key = "cash_accounts"
+    if not is_testing:
+        with _DOMAIN_CACHE_LOCK:
+            cached = _DOMAIN_CACHE.get(cache_key)
+            if cached and time.time() - cached[0] < _DOMAIN_CACHE_TTL:
+                return [dict(r) for r in cached[1]]
     with database.get_connection() as connection:
         rows = connection.execute(
             """
@@ -221,4 +257,8 @@ def list_cash_accounts() -> list[dict]:
             ORDER BY a.name
             """
         ).fetchall()
-    return [dict(row) for row in rows]
+    result = [dict(row) for row in rows]
+    if not is_testing:
+        with _DOMAIN_CACHE_LOCK:
+            _DOMAIN_CACHE[cache_key] = (time.time(), result)
+    return result

@@ -9,20 +9,22 @@ A production-grade, enterprise petty cash management and canonical ledger system
 - **Role-Based Access Control (RBAC)**:
   - **Employee**: Drafts petty cash requests, attaches cost centers/ledgers, uploads voucher evidence upon approval, and tracks disbursement status.
   - **Manager**: Reviews pending requests within their hierarchy, approves, requests corrections with detailed feedback, or rejects.
-  - **Admin**: Master financial control, user & hierarchy provisioning, cash vault opening balance adjustments, financial accounting period locks, and canonical ledger posting.
+  - **Finance**: Verifies uploaded vouchers, posts approved requests to the canonical ledger, records direct expenses & company receipts, and generates monthly reconciliation reports.
+  - **Director**: Master governance, user & hierarchy provisioning, cash vault opening balance adjustments, financial accounting period locks, and operational monitoring.
 
-- **Voucher Audit Trail & Document Evidence**:
-  - Secure storage for PDF and image receipts with SHA-256 integrity verification.
-  - Immutable audit logging tracking every state transition with correlation IDs and diff payloads.
+- **Security & Session Hardening**:
+  - `HttpOnly; Secure; SameSite=Lax` cookie-based sessions (with Bearer token support for API clients) and bcrypt password hashing.
+  - Authenticated supporting-file downloads (`PDF`, `PNG`, `JPEG`) with SHA-256 checksums and magic-byte validation.
+  - DB-persisted login brute-force lockout (`login_rate_limits`), proxy-aware sliding-window rate limiting, strict production CORS (`ALLOWED_ORIGINS`), and security headers (`CSP`, `HSTS`, `X-Frame-Options`, `X-Content-Type-Options`).
+  - OpenAPI/Swagger endpoints (`/docs`, `/redoc`, `/openapi.json`) disabled automatically when `APP_ENV=production`.
 
 - **Dual-Engine Persistence & Cloud Scale**:
-  - **Local Development**: Zero-config SQLite database.
-  - **Production**: Live cloud PostgreSQL (Supabase) with persistent connection pooling (`psycopg_pool`) and query latency optimization (<300ms).
+  - **Local Development**: Zero-config SQLite database (`sessions.db`).
+  - **Production**: Live cloud PostgreSQL (Supabase) with `psycopg_pool` connection pooling, advisory-locked SQL migrations (`backend/migrations/`), and a persistent `email_outbox` for reliable asynchronous email delivery.
 
 - **Enterprise Observability & Protection**:
   - Health probes (`/health/live` and `/health/ready`) monitoring database and storage availability.
-  - Built-in production alerts (queue backlog, failed postings, auth failures, anomalous balances, backup freshness).
-  - Sliding-window in-memory rate limiting and short-lived session caching.
+  - Built-in production alerts (queue backlog, failed postings, auth failures, anomalous balances, backup freshness) and correlation IDs.
 
 - **Financial Reporting Engine**:
   - 12-column template-faithful Excel generation adhering strictly to accounting standards.
@@ -148,9 +150,9 @@ sequenceDiagram
 | **Frontend UI** | React 18, Vite, Tailwind CSS, Lucide Icons |
 | **Database** | PostgreSQL (Supabase) / SQLite, Psycopg 3 Pool |
 | **Excel Engine** | OpenPyXL, Pandas |
-| **Auth & Security** | BCrypt password hashing, Bearer Token sessions, Sliding-window Rate Limiting |
-| **Notifications** | Gmail SMTP background delivery, Real-time in-app alerts |
-| **Deployment** | Docker multi-stage build, Render Blueprint (`render.yaml`) |
+| **Auth & Security** | BCrypt password hashing, `HttpOnly` cookie sessions, DB-persisted login lockout, CSP/HSTS headers |
+| **Notifications** | Persistent `email_outbox` worker via Resend HTTPS API (or SMTP fallback), in-app alerts |
+| **Deployment** | Non-root multi-stage Docker build, Render Blueprint (`render.yaml`, Starter plan) |
 
 ---
 
@@ -213,12 +215,14 @@ APP_BASE_URL=http://localhost:3000
 LOG_LEVEL=INFO
 UPLOAD_MAX_BYTES=10485760
 
-# SMTP Email Notification Service
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USERNAME=your-email@gmail.com
-SMTP_PASSWORD=your-app-password
-SMTP_SENDER=your-email@gmail.com
+# Transactional Email (Resend recommended for production; SMTP optional)
+RESEND_API_KEY=re_xxxxxxxxx
+RESEND_FROM=PettyCash <noreply@yourdomain.com>
+# SMTP_HOST=smtp.gmail.com
+# SMTP_PORT=587
+# SMTP_USERNAME=your-email@gmail.com
+# SMTP_PASSWORD=your-app-password
+# SMTP_SENDER=your-email@gmail.com
 ```
 
 ---
@@ -264,23 +268,23 @@ This project includes a multi-stage [Dockerfile](Dockerfile) and a [render.yaml]
    - Health Check Path: `/health/ready`.
 3. Add the required Environment Variables in Render:
    - `APP_ENV`: `production`
-   - `DATABASE_URL`: Your Supabase connection string.
-   - `ALLOWED_ORIGINS`: `*` (or your Render URL).
-   - `APP_BASE_URL`: `https://<your-service>.onrender.com`
-   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER`.
+   - `DATABASE_URL`: Your Supabase PostgreSQL connection string.
+   - `ALLOWED_ORIGINS`: Comma-separated production origin(s), e.g. `https://pettycash.ajassociate.online` (do **not** use `*` when credentials are enabled).
+   - `APP_BASE_URL`: `https://pettycash.ajassociate.online` (or your Render URL).
+   - `RESEND_API_KEY` and `RESEND_FROM` (or `SMTP_*` variables if using SMTP).
 4. Click **Deploy**.
 
 ---
 
 ## Automated Verification & Testing
 
-The application includes an extensive automated test suite covering all 12 system phases (domain models, authentication, request lifecycle, approvals, vouchers, ledger postings, financial periods, reporting, and operations):
+The application includes an extensive automated test suite covering all system phases (domain models, authentication, request lifecycle, approvals, vouchers, ledger postings, financial periods, reporting, operations, and production hardening):
 
 ```bash
-PYTHONPATH=. pytest -v
+PYTHONPATH=. pytest -q
 ```
 
-All 74 test suites run in an isolated test database and must pass before deployment.
+All 99 tests run in isolated test databases and must pass before deployment.
 
 ---
 

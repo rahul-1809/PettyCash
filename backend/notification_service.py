@@ -25,25 +25,113 @@ except ImportError:
 # Protects against Gmail SMTP concurrent connection limits (HTTP 421)
 # and ensures retry with exponential backoff if temporary delivery fails.
 
-_EMAIL_QUEUE: queue.Queue = queue.Queue()
+_OUTBOX_WAKEUP = threading.Event()
 _WORKER_STARTED = False
 _WORKER_LOCK = threading.Lock()
 
 
+def _process_outbox_batch() -> None:
+    """Process due PENDING rows from email_outbox sequentially."""
+    marker = database._placeholder()
+    now_str = database.now_iso()
+    try:
+        with database.get_connection() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT id, recipient_email, subject, body, attempts
+                FROM email_outbox
+                WHERE status = 'PENDING' AND next_retry_at <= {marker}
+                ORDER BY created_at ASC
+                LIMIT 20
+                """,
+                (now_str,),
+            ).fetchall()
+    except Exception:
+        return
+
+    for row in rows:
+        outbox_id = row["id"]
+        recipient = row["recipient_email"]
+        subject = row["subject"]
+        body = row["body"]
+        attempts = int(row["attempts"] or 0) + 1
+
+        resend_api_key = os.getenv("RESEND_API_KEY")
+        host = os.getenv("SMTP_HOST")
+        port_raw = os.getenv("SMTP_PORT", "587")
+        port = int(port_raw) if port_raw and str(port_raw).isdigit() else 587
+        username = os.getenv("SMTP_USERNAME")
+        password = os.getenv("SMTP_PASSWORD")
+        sender = os.getenv("SMTP_SENDER")
+
+        if not resend_api_key and not all((host, username, password, sender)):
+            logger.warning(f"Email service configuration incomplete; marking outbox {outbox_id} FAILED")
+            with database.get_connection() as conn:
+                conn.execute(
+                    f"""
+                    UPDATE email_outbox
+                    SET status='FAILED', attempts={marker}, last_error={marker}, updated_at={marker}
+                    WHERE id={marker}
+                    """,
+                    (attempts, "Email service configuration incomplete", database.now_iso(), outbox_id),
+                )
+                conn.commit()
+            continue
+
+        try:
+            send_email(
+                recipient=recipient,
+                subject=subject,
+                body=body,
+                host=host,
+                port=port,
+                username=username,
+                password=password,
+                sender=sender,
+            )
+            with database.get_connection() as conn:
+                conn.execute(
+                    f"""
+                    UPDATE email_outbox
+                    SET status='SENT', attempts={marker}, last_error=NULL, updated_at={marker}
+                    WHERE id={marker}
+                    """,
+                    (attempts, database.now_iso(), outbox_id),
+                )
+                conn.commit()
+            logger.info(f"Dispatched outbox email {outbox_id} '{subject}' to {recipient}")
+        except Exception as exc:
+            max_retries = 3
+            new_status = "FAILED" if attempts >= max_retries else "PENDING"
+            from datetime import datetime, timedelta, timezone
+            next_retry = (
+                datetime.now(timezone.utc) + timedelta(seconds=2 ** attempts)
+            ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            with database.get_connection() as conn:
+                conn.execute(
+                    f"""
+                    UPDATE email_outbox
+                    SET status={marker}, attempts={marker}, last_error={marker},
+                        next_retry_at={marker}, updated_at={marker}
+                    WHERE id={marker}
+                    """,
+                    (new_status, attempts, str(exc)[:500], next_retry, database.now_iso(), outbox_id),
+                )
+                conn.commit()
+            logger.warning(f"Outbox email {outbox_id} attempt {attempts}/{max_retries} failed: {exc}")
+        time.sleep(0.5)
+
+
 def _email_worker() -> None:
-    """Sequential daemon worker that processes transactional emails one at a time."""
+    """Sequential daemon worker that processes persistent email_outbox entries."""
     logger.info("PettyCash Email Worker thread started.")
     while True:
         try:
-            item = _EMAIL_QUEUE.get()
-            if item is None:
-                break
-            recipient_email, subject, body = item
-            _send_email_with_retry(recipient_email, subject, body, max_retries=3)
-            _EMAIL_QUEUE.task_done()
-            time.sleep(0.5)  # Safe delay between messages to respect SMTP provider limits
+            _process_outbox_batch()
         except Exception as exc:
             logger.error(f"Unexpected error in email worker: {exc}", exc_info=True)
+        _OUTBOX_WAKEUP.wait(timeout=10.0)
+        _OUTBOX_WAKEUP.clear()
 
 
 def _ensure_worker_started() -> None:
@@ -128,11 +216,29 @@ def _send_email_with_retry(recipient_email: str, subject: str, body: str, max_re
 
 
 def enqueue_email(recipient_email: str, subject: str, body: str) -> None:
-    """Enqueue an email for guaranteed serialized asynchronous delivery."""
+    """Persist an email in email_outbox and wake the background delivery worker."""
     if not recipient_email or not recipient_email.strip():
         return
+    outbox_id = f"outbox-{secrets.token_urlsafe(14)}"
+    now_str = database.now_iso()
+    marker = database._placeholder()
+    try:
+        with database.get_connection() as conn:
+            conn.execute(
+                f"""
+                INSERT INTO email_outbox
+                    (id, recipient_email, subject, body, status, attempts,
+                     next_retry_at, created_at, updated_at)
+                VALUES ({marker}, {marker}, {marker}, {marker}, 'PENDING', 0,
+                        {marker}, {marker}, {marker})
+                """,
+                (outbox_id, recipient_email.strip(), subject, body, now_str, now_str, now_str),
+            )
+            conn.commit()
+    except Exception as exc:
+        logger.warning(f"Failed to persist email to outbox: {exc}")
     _ensure_worker_started()
-    _EMAIL_QUEUE.put((recipient_email.strip(), subject, body))
+    _OUTBOX_WAKEUP.set()
 
 
 def send_test_email(recipient_email: str, recipient_name: str = "User") -> None:

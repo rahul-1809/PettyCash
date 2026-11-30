@@ -209,11 +209,20 @@ def reopen_financial_period(period_id: str, admin_id: str) -> dict:
     return {"id": period_id, "status": "OPEN"}
 
 
-def list_financial_periods() -> List[Dict[str, Any]]:
+def list_financial_periods(
+    limit: Optional[int] = None,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
     """List all financial periods ordered by period_start descending."""
+    marker = database._placeholder()
+    params: list = []
+    limit_sql = ""
+    if limit is not None and limit > 0:
+        limit_sql = f"LIMIT {marker} OFFSET {marker}"
+        params.extend([min(int(limit), 1000), max(0, int(offset))])
     with database.get_connection() as connection:
         rows = connection.execute(
-            """
+            f"""
             SELECT p.id, p.period_start, p.period_end, p.status,
                    p.closed_by,
                    COALESCE(u.username, p.closed_by) AS closed_by_username,
@@ -222,7 +231,9 @@ def list_financial_periods() -> List[Dict[str, Any]]:
             FROM financial_periods p
             LEFT JOIN users u ON u.id = p.closed_by
             ORDER BY p.period_start DESC
-            """
+            {limit_sql}
+            """,
+            tuple(params),
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -661,9 +672,18 @@ def create_balance_adjustment(
     }
 
 
-def list_adjustments(cash_account_id: str = "system-main-cash") -> List[Dict[str, Any]]:
+def list_adjustments(
+    cash_account_id: str = "system-main-cash",
+    limit: Optional[int] = None,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
     """List adjustments and reversals for a cash account, newest first."""
     marker = database._placeholder()
+    params: list = [cash_account_id]
+    limit_sql = ""
+    if limit is not None and limit > 0:
+        limit_sql = f"LIMIT {marker} OFFSET {marker}"
+        params.extend([min(int(limit), 1000), max(0, int(offset))])
     query = f"""
         SELECT a.id, a.cash_account_id, a.adjustment_type, a.direction,
                a.amount, a.effective_date, a.reason,
@@ -673,7 +693,8 @@ def list_adjustments(cash_account_id: str = "system-main-cash") -> List[Dict[str
         LEFT JOIN users u ON u.id = a.created_by
         WHERE a.cash_account_id = {marker}
         ORDER BY a.created_at DESC
+        {limit_sql}
     """
     with database.get_connection() as connection:
-        rows = connection.execute(query, (cash_account_id,)).fetchall()
+        rows = connection.execute(query, tuple(params)).fetchall()
         return [dict(r) for r in rows]

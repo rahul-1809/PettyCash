@@ -3,7 +3,7 @@ services:
     name: pettycash-pro
     env: docker
     dockerfilePath: Dockerfile
-    plan: free
+    plan: starter
     healthCheckPath: /health/ready
     envVars:
       - key: APP_ENV
@@ -13,10 +13,14 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: ALLOWED_ORIGINS
-        value: "https://pettycash.ajassociate.online,http://localhost:5173,http://localhost:8000"
+        value: "https://pettycash.ajassociate.online"
       - key: LOG_LEVEL
         value: INFO
       - key: APP_BASE_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM
         sync: false
       - key: SMTP_HOST
         value: smtp.gmail.com

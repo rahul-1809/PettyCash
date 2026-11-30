@@ -235,17 +235,21 @@ def get_supporting_file(
         raise LookupError("Supporting file not found.")
 
     # Access control:
-    # 1. Admin can access any file.
+    # 1. Privileged roles (Admin, Director, Finance) can access any file.
     # 2. Requester can access their own file.
-    # 3. For public/report hyperlinks (e.g. clicked from downloaded Excel report):
-    #    allow access if the request is in an approved or posted state (audit evidence).
-    is_admin = role in ("Admin", "Director", "Finance")
-    is_owner = (requester_id is not None and row["requester_id"] == requester_id)
-    is_posted_or_approved = (row["request_status"] in ("POSTED", "APPROVED", "SUPPORTING_UPLOADED"))
+    # 3. Authenticated Managers can access files for approved/posted requests.
+    if not requester_id:
+        raise PermissionError("Authentication is required to access supporting files.")
 
-    if not is_admin and not is_owner:
-        if not is_posted_or_approved:
-            raise PermissionError("You cannot access this supporting file.")
+    is_privileged = role in ("Admin", "Director", "Finance")
+    is_owner = (row["requester_id"] == requester_id)
+    is_manager_approved = (
+        role == "Manager"
+        and row["request_status"] in ("POSTED", "APPROVED", "SUPPORTING_UPLOADED")
+    )
+
+    if not is_privileged and not is_owner and not is_manager_approved:
+        raise PermissionError("You cannot access this supporting file.")
 
     path = storage_root() / row["storage_key"]
     if not path.is_file():
