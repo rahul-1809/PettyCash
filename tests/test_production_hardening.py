@@ -359,3 +359,33 @@ class ProductionHardeningTests(unittest.TestCase):
             second = operations_service.run_weekly_backup_if_due(max_age_days=7)
             self.assertIsNone(second)
             mock_r2.put_object.assert_called_once()
+
+    def test_reset_database_clears_tables_and_r2_bucket(self):
+        from unittest.mock import MagicMock
+        from scripts.reset_database import reset_database
+
+        mock_r2 = MagicMock()
+        mock_r2.list_objects_v2.return_value = {
+            "Contents": [{"Key": "receipts/2026/12/a.pdf"}, {"Key": "backups/2026/12/b.db"}],
+            "IsTruncated": False,
+        }
+        r2_env = {
+            "R2_ENDPOINT_URL": "https://example.r2.cloudflarestorage.com",
+            "R2_BUCKET_NAME": "pettycash-receipts",
+            "R2_ACCESS_KEY_ID": "test-key",
+            "R2_SECRET_ACCESS_KEY": "test-secret",
+        }
+        with patch.dict(os.environ, r2_env), patch(
+            "scripts.reset_database._get_r2_client", return_value=mock_r2
+        ):
+            reset_database(force=True)
+
+        mock_r2.delete_objects.assert_called_once_with(
+            Bucket="pettycash-receipts",
+            Delete={"Objects": [{"Key": "receipts/2026/12/a.pdf"}, {"Key": "backups/2026/12/b.db"}], "Quiet": True},
+        )
+        with database.get_connection() as conn:
+            users_count = conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"]
+            bal = conn.execute("SELECT current_balance FROM cash_account_balances WHERE cash_account_id='system-main-cash'").fetchone()["current_balance"]
+        self.assertEqual(users_count, 0)
+        self.assertEqual(float(bal), 0.0)

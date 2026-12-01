@@ -14,6 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend import database
 from backend.auth_service import clear_auth_cache
+from backend.domain_repository import invalidate_domain_cache
+from backend.report_service import invalidate_report_cache
+from backend.supporting_service import _get_r2_client, _r2_config, _r2_enabled
 
 
 TARGET_TABLES = [
@@ -29,21 +32,55 @@ TARGET_TABLES = [
     "ledger_entries",
     "legacy_ledger_sessions",
     "sessions",
-    # Hierarchy, tokens, notifications & audit
+    # Hierarchy, tokens, notifications, outbox & audit
+    "finance_manager_assignments",
     "manager_employee_assignments",
     "user_sessions",
     "onboarding_tokens",
     "notification_preferences",
     "notifications",
+    "email_outbox",
+    "login_rate_limits",
     "audit_events",
+    "database_backups",
     "users",
     # Master catalogs & accounts (to allow fresh real-world setup)
+    "categories",
     "ledgers",
     "projects",
     "project_categories",
     "cash_account_balances",
     "cash_accounts",
 ]
+
+
+def _clear_r2_bucket() -> int:
+    """Delete all objects in the configured Cloudflare R2 bucket. Returns deleted count."""
+    if not _r2_enabled():
+        print("  (Cloudflare R2 not configured in env; skipping R2 cleanup.)")
+        return 0
+
+    client = _get_r2_client()
+    bucket = _r2_config()["bucket_name"]
+    deleted = 0
+    continuation_token = None
+
+    while True:
+        kwargs = {"Bucket": bucket, "MaxKeys": 1000}
+        if continuation_token:
+            kwargs["ContinuationToken"] = continuation_token
+        resp = client.list_objects_v2(**kwargs)
+        contents = resp.get("Contents", [])
+        if contents:
+            objects = [{"Key": obj["Key"]} for obj in contents]
+            client.delete_objects(Bucket=bucket, Delete={"Objects": objects, "Quiet": True})
+            deleted += len(objects)
+        if not resp.get("IsTruncated"):
+            break
+        continuation_token = resp.get("NextContinuationToken")
+
+    print(f"  ✓ Cleared Cloudflare R2 bucket '{bucket}': {deleted} object(s) deleted")
+    return deleted
 
 
 def reset_database(force: bool = False) -> None:
@@ -123,8 +160,13 @@ def reset_database(force: bool = False) -> None:
         )
         conn.commit()
 
-    # Clear in-memory cache
+    # Clear Cloudflare R2 objects (receipts and backups)
+    _clear_r2_bucket()
+
+    # Clear in-memory caches
     clear_auth_cache()
+    invalidate_report_cache()
+    invalidate_domain_cache()
 
     print("\nDatabase reset complete!")
     print("The system is now in a pristine state with 0 users, 0 demo ledgers, 0 demo projects, and ₹0.00 vault balance.")
