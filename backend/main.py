@@ -10,7 +10,7 @@ try:
     from pathlib import Path
     from dotenv import load_dotenv
     _env_path = Path(__file__).resolve().parent.parent / ".env"
-    load_dotenv(dotenv_path=_env_path, override=True)
+    load_dotenv(dotenv_path=_env_path, override=False)
 except ImportError:
     pass
 
