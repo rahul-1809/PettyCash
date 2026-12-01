@@ -221,6 +221,10 @@ export const api = {
   updateLedgerStatus: (id, is_active) =>
     request(`/ledgers/${id}`, { method: 'PATCH', body: { is_active } }),
   deleteLedger: (id) => request(`/ledgers/${id}`, { method: 'DELETE' }),
+  getCategories: () => request('/categories'),
+  createCategory: (name) => request('/categories', { method: 'POST', body: { name } }),
+  updateCategoryStatus: (id, is_active) =>
+    request(`/categories/${id}`, { method: 'PATCH', body: { is_active } }),
 
   // ── Cash Balance & Controls
   getCashBalance: () => request('/cash-balance'),

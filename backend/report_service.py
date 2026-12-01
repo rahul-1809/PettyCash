@@ -999,8 +999,22 @@ def sync_session_to_reports(
         raise ValueError("This session has no transactions to move to Reports.")
 
     synced_fps = set(data_dict.get("synced_fingerprints") or [])
+    synced_entry_ids = dict(data_dict.get("synced_entry_ids") or {})
 
-    # Normalize & collect only unsynced rows
+    # Check which previously synced ledger_entries are still active (not deleted/reversed)
+    active_le_ids: set[str] = set()
+    tracked_ids = [v for v in synced_entry_ids.values() if v]
+    if tracked_ids:
+        marker_tmp = database._placeholder()
+        ph = ",".join([marker_tmp] * len(tracked_ids))
+        with database.get_connection() as check_conn:
+            active_rows = check_conn.execute(
+                f"SELECT id FROM ledger_entries WHERE id IN ({ph}) AND is_reversed = 0",
+                tuple(tracked_ids),
+            ).fetchall()
+            active_le_ids = {r["id"] for r in active_rows}
+
+    # Normalize & collect only unsynced (or deleted-from-Reports) rows
     normalized_txs = []
     for idx, tx in enumerate(raw_txs):
         rec = Decimal(str(tx.get("receipt") or 0)).quantize(Decimal("0.01"))
@@ -1015,8 +1029,14 @@ def sync_session_to_reports(
         notes_val = (tx.get("notes") or "").strip()
 
         fp = tx.get("id") or f"{tx_date}|{ledger_val}|{desc_val}|{rec}|{pay}|{proj_val}|{cat_val}|{idx}"
-        if tx.get("synced_to_reports") is True or fp in synced_fps:
-            continue
+        linked_le_id = synced_entry_ids.get(fp)
+        if linked_le_id:
+            if linked_le_id in active_le_ids:
+                continue
+        elif tx.get("synced_to_reports") is True or fp in synced_fps:
+            # Legacy sync without tracked ID: skip unless no longer tracked
+            if not synced_entry_ids:
+                continue
 
         normalized_txs.append({
             "idx": idx,
@@ -1060,7 +1080,7 @@ def sync_session_to_reports(
                 rc_id = secrets.token_urlsafe(18)
                 le_id = secrets.token_urlsafe(18)
                 cat_name = tx["category"] or "Cash replenishment"
-                idem_key = f"session-sync:{session_id}:{tx['idx']}:receipt"
+                idem_key = f"session-sync:{session_id}:{tx['idx']}:{secrets.token_hex(4)}"
                 connection.execute(
                     f"""
                     INSERT INTO company_receipts
@@ -1105,6 +1125,7 @@ def sync_session_to_reports(
                 )
                 net_delta += tx["receipt"]
                 imported_receipts += 1
+                synced_entry_ids[tx["fp"]] = le_id
 
             if tx["payment"] > 0:
                 req_id = secrets.token_urlsafe(18)
@@ -1162,6 +1183,7 @@ def sync_session_to_reports(
                 )
                 net_delta -= tx["payment"]
                 imported_payments += 1
+                synced_entry_ids[tx["fp"]] = le_id
 
         if net_delta != 0:
             connection.execute(
@@ -1181,6 +1203,7 @@ def sync_session_to_reports(
 
         data_dict["transactions"] = raw_txs
         data_dict["synced_fingerprints"] = sorted(synced_fps)
+        data_dict["synced_entry_ids"] = synced_entry_ids
         data_dict["synced_to_reports_at"] = timestamp
         data_dict["synced_by"] = finance_user_id
         connection.execute(

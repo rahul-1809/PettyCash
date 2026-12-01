@@ -1101,6 +1101,32 @@ def api_delete_ledger(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.get("/api/categories", tags=["Projects, Ledgers & Categories"], summary="List categories")
+def get_categories(_: dict = Depends(current_user)):
+    return list_master_records("categories")
+
+
+@app.post("/api/categories", tags=["Projects, Ledgers & Categories"], summary="Create category (Finance)")
+def add_category(req: MasterDataRequest, admin: dict = Depends(require_roles("Finance"))):
+    if not req.name.strip():
+        raise HTTPException(status_code=400, detail="Category name cannot be empty.")
+    try:
+        return create_master_record("categories", req.name, actor_id=admin["id"])
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Category could not be created.") from exc
+
+
+@app.patch("/api/categories/{category_id}", tags=["Projects, Ledgers & Categories"], summary="Update category status (Finance)")
+def set_category_status(
+    category_id: str,
+    req: MasterDataStatusRequest,
+    admin: dict = Depends(require_roles("Finance")),
+):
+    if not set_master_record_active("categories", category_id, req.is_active, actor_id=admin["id"]):
+        raise HTTPException(status_code=404, detail="Category not found.")
+    return {"id": category_id, "is_active": req.is_active}
+
+
 @app.get("/api/cash-balance", tags=["Cash Balance & Accounts"], summary="Get petty cash balance")
 def get_cash_balance(_: dict = Depends(current_user)):
     accounts = list_cash_accounts()

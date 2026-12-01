@@ -439,6 +439,7 @@ def update_session(
     existing = get_session(session_id)
     created_by = None
     synced_fingerprints = []
+    synced_entry_ids = {}
     synced_to_reports_at = None
     if existing and existing.get("data"):
         old_data = existing["data"]
@@ -448,6 +449,7 @@ def update_session(
             source_excel_filename = old_data.get("source_excel_filename")
         created_by = old_data.get("created_by")
         synced_fingerprints = old_data.get("synced_fingerprints") or []
+        synced_entry_ids = old_data.get("synced_entry_ids") or {}
         synced_to_reports_at = old_data.get("synced_to_reports_at")
 
     ts = now_iso()
@@ -459,6 +461,7 @@ def update_session(
         "source_excel_filename": source_excel_filename,
         "created_by": created_by,
         "synced_fingerprints": synced_fingerprints,
+        "synced_entry_ids": synced_entry_ids,
         "synced_to_reports_at": synced_to_reports_at,
     }
     marker = _placeholder()

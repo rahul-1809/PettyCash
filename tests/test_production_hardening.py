@@ -510,3 +510,21 @@ class ProductionHardeningTests(unittest.TestCase):
         dec_after_del = self.client.get("/api/reports/monthly?month=2026-12").json()
         self.assertEqual(dec_after_del["posted_count"], 1)
         self.assertEqual(dec_after_del["posted_entries"][0]["description"], "Stationery")
+
+        # Re-sync the session after accidental delete -> deleted Flight row is re-imported!
+        resync_res = self.client.post(f"/api/sessions/{session_id}/sync-to-reports")
+        self.assertEqual(resync_res.status_code, 200)
+        self.assertEqual(resync_res.json()["imported_payments"], 1)
+        dec_after_resync = self.client.get("/api/reports/monthly?month=2026-12").json()
+        self.assertEqual(dec_after_resync["posted_count"], 2)
+
+        # Verify /api/projects, /api/ledgers, /api/categories are accessible to Director (non-Finance role)
+        self.client.post(
+            "/api/auth/login",
+            json={"email": "director@example.com", "password": "DirectorStrongPassword123!"},
+        )
+        self.assertEqual(self.client.get("/api/projects").status_code, 200)
+        self.assertEqual(self.client.get("/api/ledgers").status_code, 200)
+        cats_res = self.client.get("/api/categories")
+        self.assertEqual(cats_res.status_code, 200)
+        self.assertIn("Supplies", {c["name"] for c in cats_res.json()})
