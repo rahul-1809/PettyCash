@@ -17,8 +17,9 @@ ENV PYTHONUNBUFFERED=1
 COPY backend/requirements.txt ./backend/
 RUN pip install --no-cache-dir -r backend/requirements.txt
 
-# Copy backend code
+# Copy backend code and management scripts
 COPY backend/ ./backend/
+COPY scripts/ ./scripts/
 
 # Copy compiled frontend from Stage 1
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
