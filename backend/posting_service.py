@@ -71,12 +71,7 @@ def post_request(request_id: str, admin_id: str, effective_date: str) -> dict:
 
             amount = Decimal(str(request["amount"]))
             current_balance = Decimal(str(balance["current_balance"]))
-            if current_balance < amount:
-                raise ValueError("Insufficient petty cash balance.")
-            if current_balance - amount < minimum_balance:
-                raise ValueError(
-                    f"Insufficient petty cash balance: transaction would breach minimum balance of ₹{minimum_balance}."
-                )
+            new_balance = current_balance - amount
 
             timestamp = database.now_iso()
             entry_id = secrets.token_urlsafe(18)
@@ -84,11 +79,11 @@ def post_request(request_id: str, admin_id: str, effective_date: str) -> dict:
                 cursor = connection.execute(
                     f"""
                     UPDATE cash_account_balances
-                    SET current_balance=current_balance-{marker},
+                    SET current_balance={marker},
                         version=version+1, updated_at={marker}
-                    WHERE cash_account_id={marker} AND version={marker} AND current_balance >= {marker}
+                    WHERE cash_account_id={marker} AND version={marker}
                     """,
-                    (str(amount), timestamp, account_id, balance["version"], str(amount)),
+                    (str(new_balance), timestamp, account_id, balance["version"]),
                 )
                 if cursor.rowcount != 1:
                     # Contention conflict (F-06): retry with backoff and jitter
@@ -332,8 +327,6 @@ def create_finance_direct_expense(
 
             current_balance = Decimal(str(balance["current_balance"]))
             new_balance = current_balance - dec_amount
-            if new_balance < minimum_balance:
-                raise ValueError("Insufficient petty cash balance for this direct expense.")
 
             timestamp = database.now_iso()
             try:

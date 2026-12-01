@@ -110,6 +110,7 @@ export default function SpreadsheetTool() {
   const [toast, setToast] = useState(null);
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingZip, setIsExportingZip] = useState(false);
+  const [isSyncingToReports, setIsSyncingToReports] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const fileInputRef = useRef(null);
@@ -507,6 +508,35 @@ export default function SpreadsheetTool() {
     setDrilldownData({ project, type, amount, rows });
   };
 
+  const handleMoveToReports = async () => {
+    if (!activeSessionId) {
+      showToast('Please save this spreadsheet as a session first before moving to Reports.', 'error');
+      return;
+    }
+    if (transactions.length === 0) {
+      showToast('No transactions to move to Reports.', 'error');
+      return;
+    }
+    setIsSyncingToReports(true);
+    try {
+      const res = await fetch(`/api/sessions/${activeSessionId}/sync-to-reports`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Failed to move session to Reports.');
+      }
+      showToast(
+        `Moved ${data.imported_receipts} receipt(s) and ${data.imported_payments} payment(s) into Reports!`
+      );
+    } catch (err) {
+      showToast(err.message || 'Failed to move session to Reports.', 'error');
+    } finally {
+      setIsSyncingToReports(false);
+    }
+  };
+
   const handleDownloadDrilldown = async () => {
     if (!drilldownData) return;
     try {
@@ -849,6 +879,16 @@ export default function SpreadsheetTool() {
             >
               <Archive className={`w-3.5 h-3.5 ${isExportingZip ? 'animate-spin' : ''}`} />
               {isExportingZip ? 'Packaging ZIP…' : 'Download ZIP Bundle'}
+            </button>
+
+            <button
+              onClick={handleMoveToReports}
+              disabled={isSyncingToReports || transactions.length === 0 || !activeSessionId}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-slate-950 text-xs font-bold rounded-md shadow-sm transition disabled:opacity-40 cursor-pointer"
+              title={activeSessionId ? 'Move this session into Reports (sorted by date into respective months) and update vault balance' : 'Save session first to enable Move to Reports'}
+            >
+              <ExternalLink className={`w-3.5 h-3.5 ${isSyncingToReports ? 'animate-pulse' : ''}`} />
+              {isSyncingToReports ? 'Moving…' : 'Move to Reports'}
             </button>
           </div>
         </div>

@@ -292,6 +292,8 @@ export const api = {
     const qs = params.toString();
     return request(`/reports/monthly${qs ? `?${qs}` : ''}`);
   },
+  updateReportEntry: (entryId, data) =>
+    request(`/reports/entries/${entryId}`, { method: 'PUT', body: data }),
   getMonthlyExcelUrl: (month, startDate = null, endDate = null) => {
     const params = new URLSearchParams();
     if (startDate && endDate) {

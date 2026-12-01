@@ -298,16 +298,15 @@ class Phase7Tests(unittest.TestCase):
             )
             conn.commit()
 
-        # Try an outflow adjustment of 60 (would leave 40, which breaches min balance 50)
-        with self.assertRaises(ValueError) as ctx:
-            create_balance_adjustment(
-                admin_id=self.admin["id"],
-                amount=60.00,
-                effective_date="2026-11-18",
-                reason="Audit debit",
-                direction="OUTFLOW",
-            )
-        self.assertIn("breach minimum balance", str(ctx.exception).lower())
+        # Outflow adjustment of 160 from 100 leaves -60 (negative balances allowed)
+        res = create_balance_adjustment(
+            admin_id=self.admin["id"],
+            amount=160.00,
+            effective_date="2026-11-18",
+            reason="Audit debit",
+            direction="OUTFLOW",
+        )
+        self.assertEqual(float(res["new_balance"]), -60.0)
 
     def test_concurrent_posting_protection_via_optimistic_lock(self):
         # Simulate race condition: balance version changes between read and write

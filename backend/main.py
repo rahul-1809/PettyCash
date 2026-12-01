@@ -115,6 +115,8 @@ try:
         generate_monthly_excel,
         generate_monthly_zip_bundle,
         generate_legacy_12col_excel,
+        update_report_entry,
+        sync_session_to_reports,
     )
     from backend.observability import (
         CorrelationIdMiddleware,
@@ -232,6 +234,8 @@ except ImportError:
         generate_monthly_excel,
         generate_monthly_zip_bundle,
         generate_legacy_12col_excel,
+        update_report_entry,
+        sync_session_to_reports,
     )
     from observability import (
         CorrelationIdMiddleware,
@@ -1747,6 +1751,41 @@ def api_get_monthly_report(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+class ReportEntryUpdateRequest(BaseModel):
+    effective_date: str
+    amount: float
+    description: str
+    ledger: Optional[str] = None
+    category: Optional[str] = None
+    project: Optional[str] = None
+    notes: Optional[str] = None
+
+
+@app.put("/api/reports/entries/{entry_id}", tags=["Reports & Exports"], summary="Edit a posted report entry (Finance)")
+def api_update_report_entry(
+    entry_id: str,
+    req: ReportEntryUpdateRequest,
+    finance: dict = Depends(require_roles("Finance")),
+):
+    """Allow Finance to edit a posted report entry and automatically reconcile vault balance."""
+    try:
+        return update_report_entry(
+            entry_id=entry_id,
+            actor_id=finance["id"],
+            effective_date=req.effective_date,
+            amount=req.amount,
+            description=req.description,
+            ledger_name=req.ledger,
+            category_name=req.category,
+            project_name=req.project,
+            notes=req.notes,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.get("/api/reports/monthly/excel", tags=["Reports & Exports"], summary="Export monthly or custom-range report as multi-sheet Excel")
 def api_export_monthly_excel(
     request: Request,
@@ -2094,7 +2133,7 @@ def get_default_data(user: dict = Depends(require_roles("Finance", "Manager"))):
 @app.post("/api/upload", tags=["Spreadsheet Sessions"], summary="Upload Excel spreadsheet")
 async def upload_excel(
     file: UploadFile = File(...),
-    user: dict = Depends(require_roles("Finance", "Manager")),
+    user: dict = Depends(require_roles("Finance")),
 ):
     if not file.filename.endswith((".xlsx", ".xls", ".xlsm")):
         raise HTTPException(status_code=400, detail="Only Excel files (.xlsx, .xls) are supported.")
@@ -2118,7 +2157,7 @@ async def upload_excel(
 @app.post("/api/recalculate", tags=["Spreadsheet Sessions"], summary="Recalculate summary metrics")
 def recalculate(
     req: RecalculateRequest,
-    user: dict = Depends(require_roles("Finance", "Manager")),
+    user: dict = Depends(require_roles("Finance")),
 ):
     try:
         tx_dicts = [tx.model_dump() for tx in req.transactions]
@@ -2156,7 +2195,7 @@ class ProjectCategoryRequest(BaseModel):
 @app.post("/api/project-categories", tags=["Spreadsheet Sessions"], summary="Add session category")
 def api_add_project_category(
     req: ProjectCategoryRequest,
-    user: dict = Depends(require_roles("Finance", "Manager")),
+    user: dict = Depends(require_roles("Finance")),
 ):
     name = req.name.strip()
     if not name:
@@ -2167,7 +2206,7 @@ def api_add_project_category(
 @app.post("/api/sessions", tags=["Spreadsheet Sessions"], summary="Save spreadsheet session")
 def api_create_session(
     req: SaveSessionRequest,
-    user: dict = Depends(require_roles("Finance", "Manager")),
+    user: dict = Depends(require_roles("Finance")),
 ):
     """Create a new saved session from current state."""
     try:
@@ -2214,7 +2253,7 @@ def api_create_session(
 def api_get_session(
     session_id: str,
     include_raw: bool = False,
-    user: dict = Depends(require_roles("Finance", "Manager")),
+    user: dict = Depends(require_roles("Finance")),
 ):
     """Load a session's full data (transactions + summary). Excludes heavy source excel base64 unless requested."""
     session = get_session(session_id)
@@ -2237,10 +2276,24 @@ def api_get_session(
     }
 
 
+@app.post("/api/sessions/{session_id}/sync-to-reports", tags=["Spreadsheet Sessions"], summary="Move spreadsheet session entries into Reports (Finance)")
+def api_sync_session_to_reports(
+    session_id: str,
+    finance: dict = Depends(require_roles("Finance")),
+):
+    """Import all transactions from a Spreadsheet Utility session into the canonical ledger and Reports."""
+    try:
+        return sync_session_to_reports(session_id=session_id, finance_user_id=finance["id"])
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.get("/api/sessions/{session_id}/zip", tags=["Spreadsheet Sessions"], summary="Export spreadsheet session as ZIP bundle")
 def api_export_session_zip(
     session_id: str,
-    user: dict = Depends(require_roles("Finance", "Manager")),
+    user: dict = Depends(require_roles("Finance")),
 ):
     """Export spreadsheet session as a complete ZIP bundle containing the styled workbook,
     offline HTML evidence viewer, and all attached voucher documents."""
@@ -2276,7 +2329,7 @@ def api_export_session_zip(
 def api_update_session(
     session_id: str,
     req: SaveSessionRequest,
-    user: dict = Depends(require_roles("Finance", "Manager")),
+    user: dict = Depends(require_roles("Finance")),
 ):
     """Save/overwrite an existing session with new state."""
     existing = get_session(session_id)
@@ -2324,7 +2377,7 @@ def api_update_session(
 def api_rename_session(
     session_id: str,
     req: RenameSessionRequest,
-    user: dict = Depends(require_roles("Finance", "Manager")),
+    user: dict = Depends(require_roles("Finance")),
 ):
     """Rename a session without changing its data."""
     existing = get_session(session_id)
@@ -2338,7 +2391,7 @@ def api_rename_session(
 @app.delete("/api/sessions/{session_id}", tags=["Spreadsheet Sessions"], summary="Delete spreadsheet session")
 def api_delete_session(
     session_id: str,
-    user: dict = Depends(require_roles("Finance", "Manager")),
+    user: dict = Depends(require_roles("Finance")),
 ):
     """Permanently delete a session."""
     existing = get_session(session_id)
@@ -2355,7 +2408,7 @@ def api_delete_session(
 @app.post("/api/export-drilldown", tags=["Spreadsheet Sessions"], summary="Export drilldown Excel")
 def export_drilldown(
     req: DrilldownExportRequest,
-    user: dict = Depends(require_roles("Finance", "Manager")),
+    user: dict = Depends(require_roles("Finance")),
 ):
     try:
         tx_dicts = [tx.model_dump() for tx in req.transactions]
@@ -2378,7 +2431,7 @@ def export_drilldown(
 @app.post("/api/export", tags=["Spreadsheet Sessions"], summary="Export styled Excel")
 def export_excel(
     req: RecalculateRequest,
-    user: dict = Depends(require_roles("Finance", "Manager")),
+    user: dict = Depends(require_roles("Finance")),
 ):
     try:
         tx_dicts = [tx.model_dump() for tx in req.transactions]
@@ -2404,7 +2457,7 @@ def export_excel(
 @app.post("/api/export-zip", tags=["Spreadsheet Sessions"], summary="Export spreadsheet state as ZIP bundle")
 def export_state_zip(
     req: SaveSessionRequest,
-    user: dict = Depends(require_roles("Finance", "Manager")),
+    user: dict = Depends(require_roles("Finance")),
 ):
     """Export current on-screen spreadsheet state as a complete ZIP bundle."""
     try:

@@ -69,7 +69,7 @@ class AuditRemediationTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/default-data").status_code, 401)
         self.assertEqual(self.client.post("/api/recalculate", json={}).status_code, 401)
 
-        # 2. Employee & Director are blocked from spreadsheet sessions (403); Manager & Finance allowed
+        # 2. Employee, Director, and Manager are blocked from spreadsheet sessions (403); only Finance allowed
         self.assertEqual(
             self.client.post(
                 "/api/sessions",
@@ -82,13 +82,21 @@ class AuditRemediationTests(unittest.TestCase):
             self.client.get("/api/sessions", headers={"Authorization": f"Bearer {self.director_token}"}).status_code,
             403,
         )
+        self.assertEqual(
+            self.client.post(
+                "/api/sessions",
+                headers={"Authorization": f"Bearer {self.manager1_token}"},
+                json={"name": "Manager Blocked", "opening_balance": 1000.0, "start_date": "2026-11-01", "end_date": "2026-11-30", "transactions": []},
+            ).status_code,
+            403,
+        )
 
-        # Manager 1 creates a session
+        # Finance creates a session
         create_res = self.client.post(
             "/api/sessions",
-            headers={"Authorization": f"Bearer {self.manager1_token}"},
+            headers={"Authorization": f"Bearer {self.admin_token}"},
             json={
-                "name": "Manager 1 Private Session",
+                "name": "Finance Private Session",
                 "opening_balance": 1000.0,
                 "start_date": "2026-11-01",
                 "end_date": "2026-11-30",
@@ -98,14 +106,19 @@ class AuditRemediationTests(unittest.TestCase):
         self.assertEqual(create_res.status_code, 200)
         session_id = create_res.json()["id"]
 
-        # 3. Employee cannot access Manager's session
+        # 3. Employee & Manager cannot access Finance's session
         emp2_get = self.client.get(
             f"/api/sessions/{session_id}",
             headers={"Authorization": f"Bearer {self.employee2_token}"},
         )
         self.assertEqual(emp2_get.status_code, 403)
+        mgr_get = self.client.get(
+            f"/api/sessions/{session_id}",
+            headers={"Authorization": f"Bearer {self.manager1_token}"},
+        )
+        self.assertEqual(mgr_get.status_code, 403)
 
-        # 4. Employee cannot delete Manager's session
+        # 4. Employee cannot delete Finance's session
         emp2_del = self.client.delete(
             f"/api/sessions/{session_id}",
             headers={"Authorization": f"Bearer {self.employee2_token}"},

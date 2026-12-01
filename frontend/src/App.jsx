@@ -237,8 +237,8 @@ export default function App() {
             if (viewId === 'admin_postings') setBadges((b) => ({ ...b, pendingPostings: 0 }));
             if (viewId === 'notifications') setBadges((b) => ({ ...b, unreadNotifications: 0 }));
 
-            // Guard: Restrict spreadsheet utility to Finance & Manager only
-            if (viewId === 'spreadsheet_tool' && user.role !== 'Finance' && user.role !== 'Manager') {
+            // Guard: Restrict spreadsheet utility to Finance only
+            if (viewId === 'spreadsheet_tool' && user.role !== 'Finance') {
               setCurrentView(getDefaultView(user.role));
             } else {
               setCurrentView(viewId);
@@ -268,9 +268,9 @@ export default function App() {
               />
             )}
 
-            {/* Controlled Spreadsheet Migration / Import Utility (Finance & Manager Only) */}
+            {/* Controlled Spreadsheet Migration / Import Utility (Finance Only) */}
             {currentView === 'spreadsheet_tool' &&
-              (user.role === 'Finance' || user.role === 'Manager') && (
+              user.role === 'Finance' && (
                 <div className="space-y-4">
                   <div className="p-4 bg-slate-900 border border-slate-800 rounded-lg flex items-center justify-between">
                     <div>

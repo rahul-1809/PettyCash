@@ -117,7 +117,7 @@ class Phase5Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             post_request(request["id"], self.admin["id"], "2026-11-18")
 
-    def test_insufficient_balance_rolls_back(self):
+    def test_negative_balance_posting_allowed(self):
         request = self.create_approved_request("600.00")
         upload_supporting_file(
             request["id"],
@@ -126,13 +126,12 @@ class Phase5Tests(unittest.TestCase):
             "image/jpeg",
             b"\xff\xd8\xff receipt",
         )
-        with self.assertRaises(ValueError):
-            post_request(request["id"], self.admin["id"], "2026-11-18")
+        post_request(request["id"], self.admin["id"], "2026-11-18")
         with database.get_connection() as connection:
             balance = connection.execute(
                 "SELECT current_balance FROM cash_account_balances WHERE cash_account_id='system-main-cash'"
             ).fetchone()[0]
-        self.assertEqual(float(balance), 500.0)
+        self.assertEqual(float(balance), -100.0)
 
 
 if __name__ == "__main__":

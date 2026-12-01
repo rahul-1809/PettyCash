@@ -79,7 +79,6 @@ export default function Sidebar({
     { id: 'manager_history', label: 'Decision History', icon: History },
     { id: 'notifications', label: 'Notifications', icon: Bell, badge: badges.unreadNotifications },
     { id: 'profile', label: 'Profile & Security', icon: UserCheck },
-    { id: 'spreadsheet_tool', label: 'Spreadsheet Utility', icon: FileText },
   ];
 
   const employeeNav = [

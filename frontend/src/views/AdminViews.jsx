@@ -40,6 +40,7 @@ import {
   IndianRupee,
   X,
   FileUp,
+  Pencil,
 } from 'lucide-react';
 import { api } from '../api';
 import Modal from '../components/Modal';
@@ -86,6 +87,8 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
   const [reportSelectedProject, setReportSelectedProject] = useState('ALL');
   const [reportSelectedLedger, setReportSelectedLedger] = useState('ALL');
   const [reportDrilldownData, setReportDrilldownData] = useState(null);
+  const [editEntryModalOpen, setEditEntryModalOpen] = useState(false);
+  const [editingEntry, setEditingEntry] = useState(null);
 
   // Pagination states
   const [auditPage, setAuditPage] = useState(1);
@@ -818,6 +821,56 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
       loadData();
     } catch (err) {
       addToast({ type: 'error', message: err.message });
+    }
+  };
+
+  const handleOpenEditReportEntry = (tx) => {
+    const amt = tx.receipt ? Number(tx.receipt) : Number(tx.payment || 0);
+    setEditingEntry({
+      id: tx.id,
+      effective_date: tx.date || '',
+      amount: amt ? String(amt) : '',
+      description: tx.description || tx.memo || '',
+      ledger: tx.ledger || '',
+      category: tx.category || '',
+      project: tx.project || '',
+      notes: tx.notes || '',
+      isReceipt: Boolean(tx.receipt),
+    });
+    setEditEntryModalOpen(true);
+  };
+
+  const handleSaveReportEntry = async (e) => {
+    e.preventDefault();
+    if (!editingEntry) return;
+    const amt = parseFloat(editingEntry.amount);
+    if (isNaN(amt) || amt <= 0) {
+      addToast({ type: 'error', message: 'Amount must be greater than zero.' });
+      return;
+    }
+    try {
+      setIsSubmitting(true);
+      await api.updateReportEntry(editingEntry.id, {
+        effective_date: editingEntry.effective_date,
+        amount: amt,
+        description: editingEntry.description,
+        ledger: editingEntry.ledger,
+        category: editingEntry.category,
+        project: editingEntry.project,
+        notes: editingEntry.notes,
+      });
+      addToast({
+        type: 'success',
+        title: 'Entry Updated',
+        message: 'Report entry updated and vault balance reconciled.',
+      });
+      setEditEntryModalOpen(false);
+      setEditingEntry(null);
+      loadData();
+    } catch (err) {
+      addToast({ type: 'error', title: 'Update Failed', message: err.message });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -2632,12 +2685,15 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                       <th className="py-2.5 px-3 border border-slate-800">Project</th>
                       <th className="py-2.5 px-3 border border-slate-800">Supportings</th>
                       <th className="py-2.5 px-3 border border-slate-800">Notes</th>
+                      {isFinance && (
+                        <th className="py-2.5 px-3 border border-slate-800 text-right">Action</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 font-mono text-[11px]">
                     {filteredReportEntries.length === 0 ? (
                       <tr>
-                        <td colSpan={12} className="py-12 text-center text-slate-500 font-sans">
+                        <td colSpan={isFinance ? 13 : 12} className="py-12 text-center text-slate-500 font-sans">
                           No transactions match the selected filters for {reportMonth}.
                         </td>
                       </tr>
@@ -2687,6 +2743,19 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                           <td className="py-2 px-3 border border-slate-800 text-slate-400 font-sans max-w-xs truncate" title={tx.notes}>
                             {tx.notes || '—'}
                           </td>
+                          {isFinance && (
+                            <td className="py-2 px-3 border border-slate-800 text-right font-sans whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditReportEntry(tx)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 text-[11px] font-semibold border border-slate-700 cursor-pointer"
+                                title="Edit report entry"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Edit
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))
                     )}
@@ -2921,6 +2990,19 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                           <td className="py-2 px-3 border border-slate-800 text-slate-400 font-sans max-w-xs truncate" title={tx.notes}>
                             {tx.notes || '—'}
                           </td>
+                          {isFinance && (
+                            <td className="py-2 px-3 border border-slate-800 text-right font-sans whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditReportEntry(tx)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 text-[11px] font-semibold border border-slate-700 cursor-pointer"
+                                title="Edit report entry"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Edit
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -3932,6 +4014,108 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* ── Edit Report Entry Modal (Finance) */}
+      <Modal
+        isOpen={editEntryModalOpen}
+        onClose={() => setEditEntryModalOpen(false)}
+        title="Edit Posted Report Entry"
+      >
+        {editingEntry && (
+          <form onSubmit={handleSaveReportEntry} className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-slate-400 mb-1">Date</label>
+                <input
+                  type="date"
+                  required
+                  value={editingEntry.effective_date}
+                  onChange={(e) => setEditingEntry({ ...editingEntry, effective_date: e.target.value })}
+                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">
+                  Amount (₹ {editingEntry.isReceipt ? 'Receipt' : 'Payment'})
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={editingEntry.amount}
+                  onChange={(e) => setEditingEntry({ ...editingEntry, amount: e.target.value })}
+                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100 font-mono"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Description / Memo</label>
+              <input
+                type="text"
+                required
+                value={editingEntry.description}
+                onChange={(e) => setEditingEntry({ ...editingEntry, description: e.target.value })}
+                className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-slate-400 mb-1">Ledger</label>
+                <input
+                  type="text"
+                  value={editingEntry.ledger}
+                  onChange={(e) => setEditingEntry({ ...editingEntry, ledger: e.target.value })}
+                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">Category</label>
+                <input
+                  type="text"
+                  value={editingEntry.category}
+                  onChange={(e) => setEditingEntry({ ...editingEntry, category: e.target.value })}
+                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">Project</label>
+                <input
+                  type="text"
+                  value={editingEntry.project}
+                  onChange={(e) => setEditingEntry({ ...editingEntry, project: e.target.value })}
+                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Notes</label>
+              <textarea
+                rows={2}
+                value={editingEntry.notes}
+                onChange={(e) => setEditingEntry({ ...editingEntry, notes: e.target.value })}
+                className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditEntryModalOpen(false)}
+                className="px-3.5 py-1.5 rounded bg-slate-800 text-slate-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="px-4 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold cursor-pointer disabled:opacity-50"
+              >
+                {isSubmitting ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       {/* ── Audit Event Detail Modal */}

@@ -640,6 +640,459 @@ def get_monthly_report_data(
         return result_data
 
 
+def _resolve_or_create_catalog_id(
+    connection,
+    table: str,
+    name: Optional[str],
+    timestamp: str,
+) -> Optional[str]:
+    clean = (name or "").strip()
+    if not clean:
+        return None
+    marker = database._placeholder()
+    row = connection.execute(
+        f"SELECT id FROM {table} WHERE LOWER(name) = LOWER({marker})",
+        (clean,),
+    ).fetchone()
+    if row:
+        return row["id"]
+    import secrets
+    new_id = f"{table[:4]}-{secrets.token_urlsafe(10)}"
+    connection.execute(
+        f"INSERT INTO {table} (id, name, is_active, created_at, updated_at) VALUES ({marker}, {marker}, 1, {marker}, {marker})",
+        (new_id, clean, timestamp, timestamp),
+    )
+    return new_id
+
+
+def update_report_entry(
+    entry_id: str,
+    actor_id: str,
+    effective_date: str,
+    amount: float,
+    description: str,
+    ledger_name: Optional[str] = None,
+    category_name: Optional[str] = None,
+    project_name: Optional[str] = None,
+    notes: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Allow Finance to edit a posted report row and reconcile vault balance by any amount difference."""
+    try:
+        from backend.financial_control_service import validate_date_not_in_closed_period
+        from backend.audit_service import record_audit_event
+        from backend.domain_repository import invalidate_domain_cache
+    except ImportError:
+        from financial_control_service import validate_date_not_in_closed_period
+        from audit_service import record_audit_event
+        from domain_repository import invalidate_domain_cache
+
+    clean_date = (effective_date or "").strip()
+    try:
+        datetime.date.fromisoformat(clean_date)
+    except ValueError as exc:
+        raise ValueError("Date must be in YYYY-MM-DD format.") from exc
+
+    new_amt = Decimal(str(amount)).quantize(Decimal("0.01"))
+    if new_amt <= 0:
+        raise ValueError("Amount must be greater than zero.")
+
+    clean_desc = (description or "").strip()
+    if not clean_desc:
+        raise ValueError("Description cannot be empty.")
+
+    clean_notes = (notes or "").strip()
+    clean_cat = (category_name or "").strip()
+    timestamp = database.now_iso()
+    marker = database._placeholder()
+
+    with database.get_connection() as connection:
+        le = connection.execute(
+            f"SELECT * FROM ledger_entries WHERE id = {marker} AND is_reversed = 0",
+            (entry_id,),
+        ).fetchone()
+
+        if le:
+            le = dict(le)
+            old_date = le["effective_date"]
+            validate_date_not_in_closed_period(connection, old_date)
+            if clean_date != old_date:
+                validate_date_not_in_closed_period(connection, clean_date)
+
+            old_amt = Decimal(str(le["amount"]))
+            diff = new_amt - old_amt
+            account_id = le["cash_account_id"] or "system-main-cash"
+
+            if diff != 0:
+                delta = diff if le["entry_type"] == "RECEIPT" else -diff
+                connection.execute(
+                    f"""
+                    UPDATE cash_account_balances
+                    SET current_balance = current_balance + {marker},
+                        version = version + 1,
+                        updated_at = {marker}
+                    WHERE cash_account_id = {marker}
+                    """,
+                    (str(delta), timestamp, account_id),
+                )
+
+            connection.execute(
+                f"""
+                UPDATE ledger_entries
+                SET effective_date = {marker}, amount = {marker}, description = {marker}
+                WHERE id = {marker}
+                """,
+                (clean_date, str(new_amt), clean_desc, entry_id),
+            )
+
+            proj_id = _resolve_or_create_catalog_id(connection, "projects", project_name, timestamp)
+            ledg_id = _resolve_or_create_catalog_id(connection, "ledgers", ledger_name, timestamp)
+
+            if le.get("request_id"):
+                req_row = connection.execute(
+                    f"SELECT project_id, ledger_id, category_name FROM petty_cash_requests WHERE id = {marker}",
+                    (le["request_id"],),
+                ).fetchone()
+                final_proj = proj_id or (req_row["project_id"] if req_row else None)
+                final_ledg = ledg_id or (req_row["ledger_id"] if req_row else None)
+                final_cat = clean_cat or (req_row["category_name"] if req_row else "General Expense")
+                connection.execute(
+                    f"""
+                    UPDATE petty_cash_requests
+                    SET amount = {marker}, purpose = {marker}, notes = {marker},
+                        category_name = {marker}, project_id = {marker}, ledger_id = {marker},
+                        updated_at = {marker}
+                    WHERE id = {marker}
+                    """,
+                    (str(new_amt), clean_desc, clean_notes, final_cat, final_proj, final_ledg, timestamp, le["request_id"]),
+                )
+            elif le.get("company_receipt_id"):
+                rc_row = connection.execute(
+                    f"SELECT project_id, ledger_id, category_name FROM company_receipts WHERE id = {marker}",
+                    (le["company_receipt_id"],),
+                ).fetchone()
+                final_proj = proj_id or (rc_row["project_id"] if rc_row else None)
+                final_ledg = ledg_id or (rc_row["ledger_id"] if rc_row else None)
+                final_cat = clean_cat or (rc_row["category_name"] if rc_row else "Cash replenishment")
+                connection.execute(
+                    f"""
+                    UPDATE company_receipts
+                    SET amount = {marker}, receipt_date = {marker}, description = {marker},
+                        category_name = {marker}, project_id = {marker}, ledger_id = {marker}
+                    WHERE id = {marker}
+                    """,
+                    (str(new_amt), clean_date, clean_desc, final_cat, final_proj, final_ledg, le["company_receipt_id"]),
+                )
+
+            record_audit_event(
+                connection=connection,
+                actor_user_id=actor_id,
+                action="REPORT_ENTRY_EDITED",
+                entity_type="ledger_entry",
+                entity_id=entry_id,
+                before={"effective_date": old_date, "amount": str(old_amt), "description": le["description"]},
+                after={"effective_date": clean_date, "amount": str(new_amt), "description": clean_desc, "project": project_name, "ledger": ledger_name, "category": clean_cat},
+                correlation_id=entry_id,
+            )
+            connection.commit()
+        else:
+            adj = connection.execute(
+                f"SELECT * FROM ledger_adjustments WHERE id = {marker} AND adjustment_type != 'REVERSAL'",
+                (entry_id,),
+            ).fetchone()
+            if not adj:
+                raise LookupError("Report entry not found.")
+            adj = dict(adj)
+            old_date = adj["effective_date"]
+            validate_date_not_in_closed_period(connection, old_date)
+            if clean_date != old_date:
+                validate_date_not_in_closed_period(connection, clean_date)
+
+            old_amt = Decimal(str(adj["amount"]))
+            diff = new_amt - old_amt
+            account_id = adj["cash_account_id"] or "system-main-cash"
+
+            if diff != 0:
+                delta = diff if adj["direction"] == "INFLOW" else -diff
+                connection.execute(
+                    f"""
+                    UPDATE cash_account_balances
+                    SET current_balance = current_balance + {marker},
+                        version = version + 1,
+                        updated_at = {marker}
+                    WHERE cash_account_id = {marker}
+                    """,
+                    (str(delta), timestamp, account_id),
+                )
+
+            connection.execute(
+                f"""
+                UPDATE ledger_adjustments
+                SET effective_date = {marker}, amount = {marker}, reason = {marker}
+                WHERE id = {marker}
+                """,
+                (clean_date, str(new_amt), clean_desc, entry_id),
+            )
+            record_audit_event(
+                connection=connection,
+                actor_user_id=actor_id,
+                action="REPORT_ENTRY_EDITED",
+                entity_type="ledger_adjustment",
+                entity_id=entry_id,
+                before={"effective_date": old_date, "amount": str(old_amt), "reason": adj["reason"]},
+                after={"effective_date": clean_date, "amount": str(new_amt), "reason": clean_desc},
+                correlation_id=entry_id,
+            )
+            connection.commit()
+
+    invalidate_report_cache()
+    invalidate_domain_cache()
+    return {"id": entry_id, "updated": True, "effective_date": clean_date, "amount": float(new_amt)}
+
+
+def _parse_session_tx_date(raw_date: Any) -> str:
+    """Normalize spreadsheet date strings (YYYY-MM-DD, DD/MM/YYYY, DD.MM.YYYY, DD-MM-YYYY) to YYYY-MM-DD."""
+    s = str(raw_date or "").strip()
+    if not s:
+        raise ValueError("Every transaction must have a valid date before moving to Reports.")
+    if "T" in s:
+        s = s.split("T", 1)[0]
+    if " " in s:
+        s = s.split(" ", 1)[0]
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%d-%m-%Y", "%Y/%m/%d"):
+        try:
+            return datetime.datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    raise ValueError(f"Unrecognized date format '{raw_date}'. Use YYYY-MM-DD or DD/MM/YYYY.")
+
+
+def sync_session_to_reports(
+    session_id: str,
+    finance_user_id: str,
+    cash_account_id: str = "system-main-cash",
+) -> Dict[str, Any]:
+    """Import a Spreadsheet Utility session's transactions into the canonical ledger & Reports,
+    sorted by date into each row's respective month, updating the vault balance and marking the session synced.
+    """
+    import json
+    import secrets
+    try:
+        from backend.financial_control_service import validate_date_not_in_closed_period
+        from backend.audit_service import record_audit_event
+        from backend.domain_repository import invalidate_domain_cache
+    except ImportError:
+        from financial_control_service import validate_date_not_in_closed_period
+        from audit_service import record_audit_event
+        from domain_repository import invalidate_domain_cache
+
+    session = database.get_session(session_id)
+    if not session:
+        raise LookupError("Spreadsheet session not found.")
+
+    data_dict = dict(session.get("data") or {})
+    if data_dict.get("synced_to_reports_at"):
+        raise ValueError("This session has already been moved to Reports.")
+
+    raw_txs = data_dict.get("transactions") or []
+    if not raw_txs:
+        raise ValueError("This session has no transactions to move to Reports.")
+
+    # Normalize & sort chronologically by date
+    normalized_txs = []
+    for idx, tx in enumerate(raw_txs):
+        rec = Decimal(str(tx.get("receipt") or 0)).quantize(Decimal("0.01"))
+        pay = Decimal(str(tx.get("payment") or 0)).quantize(Decimal("0.01"))
+        if rec <= 0 and pay <= 0:
+            continue
+        tx_date = _parse_session_tx_date(tx.get("date"))
+        normalized_txs.append({
+            "idx": idx,
+            "date": tx_date,
+            "ledger": (tx.get("ledger") or "General").strip() or "General",
+            "description": (tx.get("memo") or tx.get("description") or "Imported transaction").strip() or "Imported transaction",
+            "receipt": rec,
+            "payment": pay,
+            "category": (tx.get("category") or "").strip(),
+            "project": (tx.get("project") or "General").strip() or "General",
+            "notes": (tx.get("notes") or "").strip(),
+        })
+
+    if not normalized_txs:
+        raise ValueError("No non-zero receipt or payment rows found in this session.")
+
+    normalized_txs.sort(key=lambda item: (item["date"], item["idx"]))
+    timestamp = database.now_iso()
+    marker = database._placeholder()
+
+    imported_receipts = 0
+    imported_payments = 0
+    net_delta = Decimal("0.00")
+
+    with database.get_connection() as connection:
+        other_user = connection.execute(
+            f"SELECT id FROM users WHERE id != {marker} ORDER BY created_at ASC LIMIT 1",
+            (finance_user_id,),
+        ).fetchone()
+        approver_fk_id = other_user["id"] if other_user else finance_user_id
+
+        for tx in normalized_txs:
+            validate_date_not_in_closed_period(connection, tx["date"])
+            proj_id = _resolve_or_create_catalog_id(connection, "projects", tx["project"], timestamp)
+            ledg_id = _resolve_or_create_catalog_id(connection, "ledgers", tx["ledger"], timestamp)
+
+            if tx["receipt"] > 0:
+                rc_id = secrets.token_urlsafe(18)
+                le_id = secrets.token_urlsafe(18)
+                cat_name = tx["category"] or "Cash replenishment"
+                idem_key = f"session-sync:{session_id}:{tx['idx']}:receipt"
+                connection.execute(
+                    f"""
+                    INSERT INTO company_receipts
+                        (id, cash_account_id, amount, receipt_date, description,
+                         receipt_reference, idempotency_key, project_id, ledger_id,
+                         category_name, created_by, created_at)
+                    VALUES ({marker}, {marker}, {marker}, {marker}, {marker},
+                            {marker}, {marker}, {marker}, {marker}, {marker}, {marker}, {marker})
+                    """,
+                    (
+                        rc_id,
+                        cash_account_id,
+                        format(tx["receipt"], "f"),
+                        tx["date"],
+                        tx["description"],
+                        f"SYNC-{session_id[:8]}-{tx['idx'] + 1}",
+                        idem_key,
+                        proj_id,
+                        ledg_id,
+                        cat_name,
+                        finance_user_id,
+                        timestamp,
+                    ),
+                )
+                connection.execute(
+                    f"""
+                    INSERT INTO ledger_entries
+                        (id, cash_account_id, company_receipt_id, entry_type, effective_date,
+                         amount, description, created_at)
+                    VALUES ({marker}, {marker}, {marker}, 'RECEIPT', {marker},
+                            {marker}, {marker}, {marker})
+                    """,
+                    (
+                        le_id,
+                        cash_account_id,
+                        rc_id,
+                        tx["date"],
+                        format(tx["receipt"], "f"),
+                        tx["description"],
+                        timestamp,
+                    ),
+                )
+                net_delta += tx["receipt"]
+                imported_receipts += 1
+
+            if tx["payment"] > 0:
+                req_id = secrets.token_urlsafe(18)
+                le_id = secrets.token_urlsafe(18)
+                cat_name = tx["category"] or "General Expense"
+                connection.execute(
+                    f"""
+                    INSERT INTO petty_cash_requests
+                        (id, requester_id, approving_manager_id, assigned_finance_id, request_type,
+                         project_id, ledger_id, category_id, category_name, cash_account_id,
+                         request_date, amount, purpose, notes, status,
+                         submitted_at, approved_at, posted_at, created_at, updated_at)
+                    VALUES ({marker}, {marker}, {marker}, {marker}, 'FINANCE_DIRECT',
+                            {marker}, {marker}, 'system-request-category', {marker}, {marker},
+                            {marker}, {marker}, {marker}, {marker}, 'POSTED',
+                            {marker}, {marker}, {marker}, {marker}, {marker})
+                    """,
+                    (
+                        req_id,
+                        finance_user_id,
+                        approver_fk_id,
+                        finance_user_id,
+                        proj_id,
+                        ledg_id,
+                        cat_name,
+                        cash_account_id,
+                        tx["date"],
+                        format(tx["payment"], "f"),
+                        tx["description"],
+                        tx["notes"] or None,
+                        timestamp,
+                        timestamp,
+                        timestamp,
+                        timestamp,
+                        timestamp,
+                    ),
+                )
+                connection.execute(
+                    f"""
+                    INSERT INTO ledger_entries
+                        (id, cash_account_id, request_id, entry_type, effective_date,
+                         amount, description, created_at)
+                    VALUES ({marker}, {marker}, {marker}, 'PAYMENT', {marker},
+                            {marker}, {marker}, {marker})
+                    """,
+                    (
+                        le_id,
+                        cash_account_id,
+                        req_id,
+                        tx["date"],
+                        format(tx["payment"], "f"),
+                        tx["description"],
+                        timestamp,
+                    ),
+                )
+                net_delta -= tx["payment"]
+                imported_payments += 1
+
+        if net_delta != 0:
+            connection.execute(
+                f"""
+                UPDATE cash_account_balances
+                SET current_balance = current_balance + {marker},
+                    version = version + 1,
+                    updated_at = {marker}
+                WHERE cash_account_id = {marker}
+                """,
+                (str(net_delta), timestamp, cash_account_id),
+            )
+
+        data_dict["synced_to_reports_at"] = timestamp
+        data_dict["synced_by"] = finance_user_id
+        connection.execute(
+            f"UPDATE sessions SET data = {marker}, updated_at = {marker} WHERE id = {marker}",
+            (json.dumps(data_dict), timestamp, session_id),
+        )
+
+        record_audit_event(
+            connection=connection,
+            actor_user_id=finance_user_id,
+            action="SESSION_SYNCED_TO_REPORTS",
+            entity_type="session",
+            entity_id=session_id,
+            after={
+                "session_name": session.get("name"),
+                "imported_receipts": imported_receipts,
+                "imported_payments": imported_payments,
+                "net_delta": str(net_delta),
+            },
+            correlation_id=session_id,
+        )
+        connection.commit()
+
+    invalidate_report_cache()
+    invalidate_domain_cache()
+    return {
+        "session_id": session_id,
+        "synced_to_reports_at": timestamp,
+        "imported_receipts": imported_receipts,
+        "imported_payments": imported_payments,
+        "net_delta": float(net_delta),
+    }
+
+
 def _accumulate_breakdown(target_dict: dict, key: str, amount: Decimal):
     clean_key = (key or "Unassigned").strip()
     if clean_key not in target_dict:

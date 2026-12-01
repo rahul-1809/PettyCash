@@ -447,13 +447,6 @@ def reverse_company_receipt(
 
         amount = Decimal(str(receipt["amount"]))
         current_balance = Decimal(str(balance_row["current_balance"]))
-        minimum_balance = Decimal(str(balance_row["minimum_balance"]))
-
-        # Enforce negative-balance rules
-        if current_balance - amount < minimum_balance:
-            raise ValueError(
-                f"Cannot reverse receipt: remaining balance would fall below minimum allowed (₹{minimum_balance})."
-            )
 
         new_balance = current_balance - amount
         adjustment_id = secrets.token_urlsafe(18)
@@ -596,13 +589,8 @@ def create_balance_adjustment(
             raise ValueError(f"Cash account '{cash_account_id}' balance not configured.")
 
         current_balance = Decimal(str(balance_row["current_balance"]))
-        minimum_balance = Decimal(str(balance_row["minimum_balance"]))
 
         if direction == "OUTFLOW":
-            if current_balance - normalized_amount < minimum_balance:
-                raise ValueError(
-                    f"Insufficient funds: adjustment would breach minimum balance of ₹{minimum_balance}."
-                )
             new_balance = current_balance - normalized_amount
             balance_delta_sql = f"current_balance - {marker}"
         else:

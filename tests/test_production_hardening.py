@@ -389,3 +389,82 @@ class ProductionHardeningTests(unittest.TestCase):
             bal = conn.execute("SELECT current_balance FROM cash_account_balances WHERE cash_account_id='system-main-cash'").fetchone()["current_balance"]
         self.assertEqual(users_count, 0)
         self.assertEqual(float(bal), 0.0)
+
+    def test_sync_session_to_reports_and_edit_report_entry(self):
+        from backend.auth_service import hash_password
+
+        with database.get_connection() as conn:
+            fin_role = conn.execute("SELECT id FROM roles WHERE name='Finance'").fetchone()
+            fin_id = "fin-sync-test"
+            conn.execute(
+                "INSERT INTO users (id, username, email, password_hash, role_id, is_active, created_at, updated_at) "
+                "VALUES (?, 'Fin Sync', 'finsync@example.com', ?, ?, 1, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')",
+                (fin_id, hash_password("FinanceStrongPass123!"), fin_role["id"]),
+            )
+            conn.execute("UPDATE cash_accounts SET opening_balance = 1000.00 WHERE id = 'system-main-cash'")
+            conn.execute("UPDATE cash_account_balances SET current_balance = 1000.00 WHERE cash_account_id = 'system-main-cash'")
+            conn.commit()
+
+        # Log in as Finance
+        login_res = self.client.post(
+            "/api/auth/login",
+            json={"email": "finsync@example.com", "password": "FinanceStrongPass123!"},
+        )
+        self.assertEqual(login_res.status_code, 200)
+
+        # Create a Spreadsheet Utility session with transactions across Nov & Dec (unsorted)
+        sess_res = self.client.post(
+            "/api/sessions",
+            json={
+                "name": "Excel Import",
+                "opening_balance": 1000.0,
+                "start_date": "2026-11-01",
+                "end_date": "2026-12-31",
+                "transactions": [
+                    {"date": "2026-12-05", "ledger": "Travel", "memo": "Flight", "receipt": 0, "payment": 1500, "category": "Travel", "project": "ProjA"},
+                    {"date": "2026-11-10", "ledger": "Cash", "memo": "Topup", "receipt": 300, "payment": 0, "category": "Cash replenishment", "project": "HQ"},
+                ],
+            },
+        )
+        self.assertEqual(sess_res.status_code, 200)
+        session_id = sess_res.json()["id"]
+
+        # Move session to Reports
+        sync_res = self.client.post(f"/api/sessions/{session_id}/sync-to-reports")
+        self.assertEqual(sync_res.status_code, 200)
+        self.assertEqual(sync_res.json()["imported_receipts"], 1)
+        self.assertEqual(sync_res.json()["imported_payments"], 1)
+
+        # Duplicate sync is blocked
+        dup_res = self.client.post(f"/api/sessions/{session_id}/sync-to-reports")
+        self.assertEqual(dup_res.status_code, 400)
+
+        # Verify vault balance reflects negative balance: 1000 + 300 - 1500 = -200
+        bal_res = self.client.get("/api/cash-balance")
+        self.assertEqual(bal_res.status_code, 200)
+        self.assertEqual(float(bal_res.json()["current_balance"]), -200.0)
+
+        # Verify Dec report has Flight payment and can be edited by Finance
+        dec_report = self.client.get("/api/reports/monthly?month=2026-12").json()
+        self.assertEqual(dec_report["opening_balance"], 1300.0)
+        self.assertEqual(dec_report["total_payments"], 1500.0)
+        self.assertEqual(dec_report["closing_balance"], -200.0)
+
+        entry_id = dec_report["posted_entries"][0]["id"]
+        edit_res = self.client.put(
+            f"/api/reports/entries/{entry_id}",
+            json={
+                "effective_date": "2026-12-06",
+                "amount": 500.0,
+                "description": "Flight Updated",
+                "ledger": "Travel",
+                "category": "Travel",
+                "project": "ProjA",
+                "notes": "Edited by Finance",
+            },
+        )
+        self.assertEqual(edit_res.status_code, 200)
+
+        # Vault balance reconciled from -200 to +800 (payment reduced by 1000)
+        bal_after = self.client.get("/api/cash-balance").json()
+        self.assertEqual(float(bal_after["current_balance"]), 800.0)
