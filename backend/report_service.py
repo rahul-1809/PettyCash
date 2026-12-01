@@ -1004,15 +1004,29 @@ def sync_session_to_reports(
     # Check which previously synced ledger_entries are still active (not deleted/reversed)
     active_le_ids: set[str] = set()
     tracked_ids = [v for v in synced_entry_ids.values() if v]
-    if tracked_ids:
-        marker_tmp = database._placeholder()
-        ph = ",".join([marker_tmp] * len(tracked_ids))
-        with database.get_connection() as check_conn:
+    with database.get_connection() as check_conn:
+        if tracked_ids:
+            marker_tmp = database._placeholder()
+            ph = ",".join([marker_tmp] * len(tracked_ids))
             active_rows = check_conn.execute(
                 f"SELECT id FROM ledger_entries WHERE id IN ({ph}) AND is_reversed = 0",
                 tuple(tracked_ids),
             ).fetchall()
             active_le_ids = {r["id"] for r in active_rows}
+
+        # Active entries lookup for legacy sessions that were synced before synced_entry_ids existed
+        active_signatures: Dict[tuple, str] = {}
+        legacy_rows = check_conn.execute(
+            "SELECT id, effective_date, amount, description, entry_type FROM ledger_entries WHERE is_reversed = 0"
+        ).fetchall()
+        for lr in legacy_rows:
+            sig = (
+                lr["effective_date"],
+                str(Decimal(str(lr["amount"])).quantize(Decimal("0.01"))),
+                (lr["description"] or "").strip(),
+                lr["entry_type"],
+            )
+            active_signatures[sig] = lr["id"]
 
     # Normalize & collect only unsynced (or deleted-from-Reports) rows
     normalized_txs = []
@@ -1034,8 +1048,12 @@ def sync_session_to_reports(
             if linked_le_id in active_le_ids:
                 continue
         elif tx.get("synced_to_reports") is True or fp in synced_fps:
-            # Legacy sync without tracked ID: skip unless no longer tracked
-            if not synced_entry_ids:
+            # Legacy sync without tracked ID: skip only if still active in ledger_entries
+            expected_type = "RECEIPT" if rec > 0 else "PAYMENT"
+            expected_amt = str(rec if rec > 0 else pay)
+            sig = (tx_date, expected_amt, desc_val, expected_type)
+            if sig in active_signatures:
+                synced_entry_ids[fp] = active_signatures[sig]
                 continue
 
         normalized_txs.append({
@@ -1073,8 +1091,6 @@ def sync_session_to_reports(
             validate_date_not_in_closed_period(connection, tx["date"])
             proj_id = _resolve_or_create_catalog_id(connection, "projects", tx["project"], timestamp)
             ledg_id = _resolve_or_create_catalog_id(connection, "ledgers", tx["ledger"], timestamp)
-            if tx["category"]:
-                _resolve_or_create_catalog_id(connection, "categories", tx["category"], timestamp)
 
             if tx["receipt"] > 0:
                 rc_id = secrets.token_urlsafe(18)

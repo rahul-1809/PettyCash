@@ -491,14 +491,14 @@ class ProductionHardeningTests(unittest.TestCase):
         self.assertEqual(sync2_res.json()["imported_receipts"], 0)
         self.assertEqual(sync2_res.json()["imported_payments"], 1)
 
-        # Verify unique projects, ledgers, and categories were synced into catalog tables
+        # Verify unique projects & ledgers were synced into catalog tables (and categories were NOT)
         with database.get_connection() as conn:
             proj_names = {r["name"] for r in conn.execute("SELECT name FROM projects").fetchall()}
             ledg_names = {r["name"] for r in conn.execute("SELECT name FROM ledgers").fetchall()}
             cat_names = {r["name"] for r in conn.execute("SELECT name FROM categories").fetchall()}
         self.assertIn("ProjB", proj_names)
         self.assertIn("Office", ledg_names)
-        self.assertIn("Supplies", cat_names)
+        self.assertNotIn("Supplies", cat_names)
 
         # Balance should now be 800 - 200 = 600
         self.assertEqual(float(self.client.get("/api/cash-balance").json()["current_balance"]), 600.0)
@@ -518,13 +518,10 @@ class ProductionHardeningTests(unittest.TestCase):
         dec_after_resync = self.client.get("/api/reports/monthly?month=2026-12").json()
         self.assertEqual(dec_after_resync["posted_count"], 2)
 
-        # Verify /api/projects, /api/ledgers, /api/categories are accessible to Director (non-Finance role)
+        # Verify /api/projects and /api/ledgers are accessible to Director (non-Finance role)
         self.client.post(
             "/api/auth/login",
             json={"email": "director@example.com", "password": "DirectorStrongPassword123!"},
         )
         self.assertEqual(self.client.get("/api/projects").status_code, 200)
         self.assertEqual(self.client.get("/api/ledgers").status_code, 200)
-        cats_res = self.client.get("/api/categories")
-        self.assertEqual(cats_res.status_code, 200)
-        self.assertIn("Supplies", {c["name"] for c in cats_res.json()})

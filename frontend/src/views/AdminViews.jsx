@@ -1955,36 +1955,6 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
             </div>
           </div>
 
-          {/* Categories */}
-          <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-200">Categories ({categories.length})</h2>
-              <span className="text-[11px] text-slate-500">Synced from requests & spreadsheet imports</span>
-            </div>
-            <div className="max-h-52 overflow-y-auto divide-y divide-slate-800/80">
-              {categories.length === 0 ? (
-                <div className="py-4 text-center text-xs text-slate-500">No categories recorded yet.</div>
-              ) : (
-                categories.map((cat) => (
-                  <div key={cat.id} className="py-2 flex items-center justify-between text-xs">
-                    <span className="font-medium text-slate-200">{cat.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleCategoryStatus(cat.id, cat.is_active)}
-                      className={`px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer transition-colors ${
-                        cat.is_active
-                          ? 'bg-emerald-950 text-emerald-400 border border-emerald-800 hover:bg-emerald-900'
-                          : 'bg-slate-800 text-slate-400 border border-slate-700 hover:bg-slate-700'
-                      }`}
-                    >
-                      {cat.is_active ? 'Active' : 'Disabled'}
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
           {/* Financial Accounting Periods */}
           <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
