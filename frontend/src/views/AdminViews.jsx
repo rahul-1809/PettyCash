@@ -58,7 +58,6 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
   const [projects, setProjects] = useState([]);
   const [ledgers, setLedgers] = useState([]);
   const [periods, setPeriods] = useState([]);
-  const [adjustments, setAdjustments] = useState([]);
   const [receipts, setReceipts] = useState([]);
   const [postingsQueue, setPostingsQueue] = useState([]);
   const [auditEvents, setAuditEvents] = useState([]);
@@ -152,12 +151,6 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
 
   const [balanceModalOpen, setBalanceModalOpen] = useState(false);
   const [newOpeningBalance, setNewOpeningBalance] = useState('');
-
-  const [adjustmentModalOpen, setAdjustmentModalOpen] = useState(false);
-  const [adjAmount, setAdjAmount] = useState('');
-  const [adjDirection, setAdjDirection] = useState('INFLOW');
-  const [adjDate, setAdjDate] = useState(new Date().toISOString().split('T')[0]);
-  const [adjReason, setAdjReason] = useState('');
 
   const [periodModalOpen, setPeriodModalOpen] = useState(false);
   const [periodStart, setPeriodStart] = useState('');
@@ -288,10 +281,9 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
         promises.push(api.listFinanceAssignments().then(d => setFinanceAssignments(d || [])).catch(() => []));
       }
 
-      // 8. Catalog: Periods & Adjustments: needed in admin_catalog
+      // 8. Catalog: Periods: needed in admin_catalog
       if (currentView === 'admin_catalog') {
         promises.push(api.listFinancialPeriods().then(d => setPeriods(d || [])).catch(() => []));
-        promises.push(api.listBalanceAdjustments().then(d => setAdjustments(d || [])).catch(() => []));
       }
 
       // 9. Operations: Metrics, Backups, Errors: needed in admin_operations
@@ -606,33 +598,6 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
       await api.updateCashBalance(bal);
       addToast({ type: 'success', message: 'Petty cash opening balance configured.' });
       setBalanceModalOpen(false);
-      loadData();
-    } catch (err) {
-      addToast({ type: 'error', message: err.message });
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleCreateAdjustment = async (e) => {
-    e.preventDefault();
-    const amt = parseFloat(adjAmount);
-    if (isNaN(amt) || amt <= 0 || !adjReason.trim()) {
-      addToast({ type: 'error', message: 'Positive amount and audit reason are required.' });
-      return;
-    }
-    try {
-      setIsSubmitting(true);
-      await api.createBalanceAdjustment({
-        amount: amt,
-        effective_date: adjDate,
-        reason: adjReason.trim(),
-        direction: adjDirection,
-      });
-      addToast({ type: 'success', title: 'Adjustment Recorded', message: 'Vault balance adjusted.' });
-      setAdjustmentModalOpen(false);
-      setAdjAmount('');
-      setAdjReason('');
       loadData();
     } catch (err) {
       addToast({ type: 'error', message: err.message });

@@ -226,9 +226,6 @@ export const api = {
   getCashBalance: () => request('/cash-balance'),
   updateCashBalance: (opening_balance) =>
     request('/cash-balance', { method: 'PUT', body: { opening_balance } }),
-  createBalanceAdjustment: (data) =>
-    request('/cash-adjustments', { method: 'POST', body: data }),
-  listBalanceAdjustments: () => request('/cash-adjustments'),
 
   // ── Company Receipts
   createCompanyReceipt: (data) =>

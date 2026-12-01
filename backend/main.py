@@ -1143,14 +1143,6 @@ def configure_cash_balance(
                         """,
                         (str(target_bal), timestamp),
                     )
-                    connection.execute(
-                        f"""
-                        UPDATE cash_accounts
-                        SET opening_balance={marker}, updated_at={marker}
-                        WHERE id='system-main-cash'
-                        """,
-                        (str(req.opening_balance), timestamp),
-                    )
                     record_audit_event(
                         connection=connection,
                         actor_user_id=admin["id"],
