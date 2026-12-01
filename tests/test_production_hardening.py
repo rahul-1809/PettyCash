@@ -518,6 +518,14 @@ class ProductionHardeningTests(unittest.TestCase):
         dec_after_resync = self.client.get("/api/reports/monthly?month=2026-12").json()
         self.assertEqual(dec_after_resync["posted_count"], 2)
 
+        # Delete the synced receipt entry (2026-11 Topup) and re-sync -> must not collide on receipt_reference
+        nov_entries = self.client.get("/api/reports/monthly?month=2026-11").json()["posted_entries"]
+        nov_receipt_id = nov_entries[0]["id"]
+        self.assertEqual(self.client.delete(f"/api/reports/entries/{nov_receipt_id}").status_code, 200)
+        resync_rcpt = self.client.post(f"/api/sessions/{session_id}/sync-to-reports")
+        self.assertEqual(resync_rcpt.status_code, 200)
+        self.assertEqual(resync_rcpt.json()["imported_receipts"], 1)
+
         # Verify /api/projects and /api/ledgers are accessible to Director (non-Finance role)
         self.client.post(
             "/api/auth/login",

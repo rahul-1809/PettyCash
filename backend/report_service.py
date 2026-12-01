@@ -1112,7 +1112,7 @@ def sync_session_to_reports(
                         format(tx["receipt"], "f"),
                         tx["date"],
                         tx["description"],
-                        f"SYNC-{session_id[:8]}-{tx['idx'] + 1}",
+                        f"SYNC-{session_id[:8]}-{tx['idx'] + 1}-{secrets.token_hex(4).upper()}",
                         idem_key,
                         proj_id,
                         ledg_id,
