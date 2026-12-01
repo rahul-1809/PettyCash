@@ -419,7 +419,7 @@ export const api = {
   },
   recalculateSpreadsheet: (data) => request('/recalculate', { method: 'POST', body: data }),
   listSpreadsheetSessions: (options) => request('/sessions', options),
-  getSpreadsheetSession: (id, options) => request(`/sessions/${id}`, options),
+  getSpreadsheetSession: (id, options = {}) => request(`/sessions/${id}`, { noCache: true, ...options }),
   createSpreadsheetSession: (data) => request('/sessions', { method: 'POST', body: data }),
   updateSpreadsheetSession: (id, data) => request(`/sessions/${id}`, { method: 'PUT', body: data }),
   renameSpreadsheetSession: (id, name) => request(`/sessions/${id}/rename`, { method: 'PATCH', body: { name } }),

@@ -573,10 +573,11 @@ export default function SpreadsheetTool() {
   const handleAddTransaction = async () => {
     const newTx = { ...txForm, id: `tx-${Date.now()}`, receipt: Number(txForm.receipt) || 0, payment: Number(txForm.payment) || 0 };
     const updated = [...transactions, newTx];
-    await addGlobalProject(newTx.project);
-    triggerRecalculate(openingBalance, startDate, endDate, updated);
+    setTransactions(updated);
     setIsAddModalOpen(false);
     setTxForm(initialTxForm);
+    await addGlobalProject(newTx.project);
+    await triggerRecalculate(openingBalance, startDate, endDate, updated);
     showToast('Transaction added!');
   };
 
@@ -601,10 +602,11 @@ export default function SpreadsheetTool() {
     const updated = transactions.map(t =>
       t.id === currentEditTx.id ? { ...currentEditTx, receipt: Number(currentEditTx.receipt) || 0, payment: Number(currentEditTx.payment) || 0 } : t
     );
-    await addGlobalProject(currentEditTx.project || '');
-    triggerRecalculate(openingBalance, startDate, endDate, updated);
+    setTransactions(updated);
     setIsEditModalOpen(false);
     setCurrentEditTx(null);
+    await addGlobalProject(currentEditTx.project || '');
+    await triggerRecalculate(openingBalance, startDate, endDate, updated);
     showToast('Transaction updated!');
   };
 
