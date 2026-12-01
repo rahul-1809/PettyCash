@@ -1,7 +1,7 @@
 """
 Session persistence for PettyCash Pro.
 
-Set DATABASE_URL to use Supabase PostgreSQL in production. Without it, local
+Set DATABASE_URL to use PostgreSQL in production. Without it, local
 development falls back to the existing SQLite database.
 """
 

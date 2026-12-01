@@ -754,7 +754,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
 
   const handleDownloadBackup = async (backupId) => {
     try {
-      addToast({ type: 'info', title: 'Downloading Snapshot', message: `Fetching ${backupId} from Supabase storage...` });
+      addToast({ type: 'info', title: 'Downloading Snapshot', message: `Fetching ${backupId} from database storage...` });
       await api.downloadBackup(backupId);
       addToast({ type: 'success', title: 'Download Complete', message: `Snapshot ${backupId} downloaded.` });
     } catch (err) {
@@ -3103,7 +3103,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                         <td className="p-3 font-semibold text-slate-100">{bk.filename || bk.backup_id}</td>
                         <td className="p-3 font-sans">
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800">
-                            Supabase Storage
+                            PostgreSQL Storage
                           </span>
                         </td>
                         <td className="p-3 text-slate-400">{bk.created_at?.split('.')[0]?.replace('T', ' ')}</td>

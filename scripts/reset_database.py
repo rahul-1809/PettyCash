@@ -47,7 +47,7 @@ TARGET_TABLES = [
 
 
 def reset_database(force: bool = False) -> None:
-    db_engine = "Supabase PostgreSQL" if database.DATABASE_URL else "Local SQLite"
+    db_engine = "PostgreSQL" if database.DATABASE_URL else "Local SQLite"
     print(f"Target Database: {db_engine}")
     if database.DATABASE_URL:
         clean_url = database.DATABASE_URL.split("@")[-1] if "@" in database.DATABASE_URL else database.DATABASE_URL

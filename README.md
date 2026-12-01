@@ -20,7 +20,7 @@ A production-grade, enterprise petty cash management and canonical ledger system
 
 - **Dual-Engine Persistence & Cloud Scale**:
   - **Local Development**: Zero-config SQLite database (`sessions.db`).
-  - **Production**: Live cloud PostgreSQL (Supabase) with `psycopg_pool` connection pooling, advisory-locked SQL migrations (`backend/migrations/`), and a persistent `email_outbox` for reliable asynchronous email delivery.
+  - **Production**: Live cloud PostgreSQL (Railway) with `psycopg_pool` connection pooling, advisory-locked SQL migrations (`backend/migrations/`), Cloudflare R2 supporting-file storage, and a persistent `email_outbox` for reliable asynchronous email delivery.
 
 - **Enterprise Observability & Protection**:
   - Health probes (`/health/live` and `/health/ready`) monitoring database and storage availability.
@@ -65,7 +65,7 @@ flowchart TD
         S_Fin["Financial Control & Vault Service"]
         S_Supp["Supporting Files & SHA-256 Storage"]
         S_Audit["Immutable Audit Service"]
-        S_Notif["Notification & SMTP Email Service"]
+        S_Notif["Notification & Resend Email Service"]
         S_Rep["Excel & Monthly ZIP Report Engine"]
         MW_Auth --> S_Req
         MW_Auth --> S_Post
@@ -78,16 +78,16 @@ flowchart TD
 
     subgraph PersistenceLayer["Storage & Database Layer"]
         DB_Pool["Psycopg 3 Connection Pool (min: 2, max: 12)"]
-        Supabase[("Supabase PostgreSQL (Cloud Database)")]
+        Postgres[("Railway PostgreSQL (Cloud Database)")]
         LocalDB[("SQLite Fallback (sessions.db)")]
-        FileStore["Private Supporting Files (PDF/PNG Receipts)"]
-        SMTP_Server["Gmail SMTP Server (Email Dispatch)"]
+        FileStore["Cloudflare R2 Storage (PDF/PNG Receipts)"]
+        ResendAPI["Resend HTTPS API (Email Dispatch)"]
         
         S_Req & S_Post & S_Fin & S_Audit & S_Rep --> DB_Pool
-        DB_Pool --> Supabase
+        DB_Pool --> Postgres
         DB_Pool -.-> LocalDB
         S_Supp --> FileStore
-        S_Notif --> SMTP_Server
+        S_Notif --> ResendAPI
     end
 ```
 
@@ -117,24 +117,24 @@ sequenceDiagram
     actor Manager
     actor Admin
     participant System as FastAPI Backend
-    participant DB as Supabase PostgreSQL
-    participant FS as Supporting Storage
-    participant SMTP as Gmail SMTP
+    participant DB as Railway PostgreSQL
+    participant FS as Cloudflare R2 Storage
+    participant Email as Resend API
 
     Employee->>System: Submit Petty Cash Request (Amount, Purpose, Cost Center)
     System->>DB: Record Request (SUBMITTED) & Audit Event
-    System->>SMTP: Dispatch notification email to Manager
+    System->>Email: Dispatch notification email to Manager
     Manager->>System: Review & Approve Request
     System->>DB: Update Status (APPROVED) & Audit Event
-    System->>SMTP: Dispatch approval email to Employee
+    System->>Email: Dispatch approval email to Employee
     Employee->>System: Upload Receipt Document (PDF/JPG)
-    System->>FS: Verify SHA-256 Checksum & Save to Disk
+    System->>FS: Verify SHA-256 Checksum & Upload to R2
     System->>DB: Link voucher to request (READY_FOR_POSTING)
-    System->>SMTP: Dispatch ready-for-posting email to Admin
-    Admin->>System: Validate voucher against Ledger Window
-    Admin->>System: Post Request to Canonical Ledger
+    System->>Email: Dispatch ready-for-posting email to Finance
+    Finance->>System: Validate voucher against Ledger Window
+    Finance->>System: Post Request to Canonical Ledger
     System->>DB: Deduct Vault, Credit Expense, Seal Transaction
-    System->>SMTP: Dispatch confirmation email to Employee
+    System->>Email: Dispatch confirmation email to Employee
     Admin->>System: Request Monthly Audit ZIP Package
     System->>System: Generate 12-Column Excel & Attach Evidence
     System-->>Admin: Deliver Complete Reconciliation ZIP Bundle
@@ -148,10 +148,10 @@ sequenceDiagram
 | :--- | :--- |
 | **Backend API** | Python 3.11+, FastAPI, Uvicorn, Pydantic |
 | **Frontend UI** | React 18, Vite, Tailwind CSS, Lucide Icons |
-| **Database** | PostgreSQL (Supabase) / SQLite, Psycopg 3 Pool |
+| **Database** | PostgreSQL (Railway) / SQLite, Psycopg 3 Pool |
 | **Excel Engine** | OpenPyXL, Pandas |
 | **Auth & Security** | BCrypt password hashing, `HttpOnly` cookie sessions, DB-persisted login lockout, CSP/HSTS headers |
-| **Notifications** | Persistent `email_outbox` worker via Resend HTTPS API (or SMTP fallback), in-app alerts |
+| **Notifications** | Persistent `email_outbox` worker via Resend HTTPS API, in-app alerts |
 | **Deployment** | Non-root multi-stage Docker build, Railway (`railway.toml`), Cloudflare R2, Resend |
 
 ---
@@ -205,7 +205,7 @@ PORT=8000
 
 # Persistence
 # Leave blank to use local SQLite (sessions.db). Set PostgreSQL URL for production.
-DATABASE_URL=postgresql://postgres.xxx:password@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres
+DATABASE_URL=postgresql://postgres:password@postgres.railway.internal:5432/railway
 
 # CORS & Base URL
 ALLOWED_ORIGINS=http://localhost:3000,http://localhost:8000
@@ -215,7 +215,7 @@ APP_BASE_URL=http://localhost:3000
 LOG_LEVEL=INFO
 UPLOAD_MAX_BYTES=10485760
 
-# Transactional Email (Resend recommended for production; SMTP optional)
+# Transactional Email (Resend)
 RESEND_API_KEY=re_xxxxxxxxx
 RESEND_FROM=PettyCash <noreply@rgroup.site>
 
@@ -224,11 +224,6 @@ R2_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com
 R2_BUCKET_NAME=pettycash-receipts
 R2_ACCESS_KEY_ID=
 R2_SECRET_ACCESS_KEY=
-# SMTP_HOST=smtp.gmail.com
-# SMTP_PORT=587
-# SMTP_USERNAME=your-email@gmail.com
-# SMTP_PASSWORD=your-app-password
-# SMTP_SENDER=your-email@gmail.com
 ```
 
 ---

@@ -277,7 +277,7 @@ def _export_postgres_to_sqlite(target_file: Path) -> None:
 def create_database_backup(destination_dir: Optional[str] = None) -> Dict[str, Any]:
     """Perform a transactional online backup of the database.
     
-    If running on PostgreSQL (Supabase), exports all tables and data into a verified SQLite snapshot.
+    If running on PostgreSQL, exports all tables and data into a verified SQLite snapshot.
     If running locally on SQLite, uses SQLite online backup API for ACID-compliant snapshots.
     """
     dest_path = Path(destination_dir) if destination_dir else get_backup_dir()
@@ -316,7 +316,7 @@ def create_database_backup(destination_dir: Optional[str] = None) -> Dict[str, A
         "checksum_sha256": checksum,
         "created_at": created_at_iso,
         "status": "COMPLETED",
-        "storage_location": "Supabase PostgreSQL Database",
+        "storage_location": "PostgreSQL Database",
     }
 
     # Persist backup snapshot directly into Supabase database_backups table
@@ -355,7 +355,7 @@ def create_database_backup(destination_dir: Optional[str] = None) -> Dict[str, A
 
 
 def list_backups() -> List[Dict[str, Any]]:
-    """List all available database backups, newest first, reading primarily from Supabase storage."""
+    """List all available database backups, newest first, reading primarily from PostgreSQL storage."""
     dest_path = get_backup_dir()
     backups: List[Dict[str, Any]] = []
     known_ids = set()
@@ -382,7 +382,7 @@ def list_backups() -> List[Dict[str, Any]]:
                         "checksum_sha256": r["checksum_sha256"] if isinstance(r, dict) else r[3],
                         "created_at": r["created_at"] if isinstance(r, dict) else r[4],
                         "status": r["status"] if isinstance(r, dict) else r[5],
-                        "storage_location": "Supabase PostgreSQL Database",
+                        "storage_location": "PostgreSQL Database",
                     })
     except Exception:
         pass
@@ -450,7 +450,7 @@ def list_backups() -> List[Dict[str, Any]]:
 
 
 def get_backup_file(backup_id: str) -> tuple[Dict[str, Any], Path]:
-    """Retrieve verified backup file from Supabase or local storage, restoring to disk if needed."""
+    """Retrieve verified backup file from PostgreSQL or local storage, restoring to disk if needed."""
     dest_path = get_backup_dir()
     target_path = dest_path / backup_id
     if not target_path.is_file():
@@ -483,7 +483,7 @@ def get_backup_file(backup_id: str) -> tuple[Dict[str, Any], Path]:
             pass
 
     if not target_path.is_file():
-        raise FileNotFoundError(f"Backup snapshot '{backup_id}' could not be located in Supabase or local storage.")
+        raise FileNotFoundError(f"Backup snapshot '{backup_id}' could not be located in PostgreSQL or local storage.")
 
     checksum = hashlib.sha256(target_path.read_bytes()).hexdigest()
     metadata = {
@@ -549,7 +549,7 @@ def restore_database_backup(backup_id_or_path: str, target_db_path: Optional[str
     if database.DATABASE_URL and not target_db_path:
         raise RuntimeError(
             "Online SQLite backup restore is not supported when DATABASE_URL (PostgreSQL) is active. "
-            "Restore PostgreSQL backups via Supabase Point-in-Time Recovery (PITR) or pg_restore."
+            "Restore PostgreSQL backups via Railway PostgreSQL backups or pg_restore."
         )
     metadata, target_backup = get_backup_file(backup_id_or_path)
 
