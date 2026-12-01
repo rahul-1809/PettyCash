@@ -332,3 +332,30 @@ class ProductionHardeningTests(unittest.TestCase):
             ok_res = self.client.get(f"/api/supporting-files/{file_id}/download?{qs}")
             self.assertEqual(ok_res.status_code, 200)
             self.assertEqual(ok_res.content, pdf_bytes)
+
+    def test_weekly_backup_uploads_to_r2_and_skips_when_fresh(self):
+        from unittest.mock import MagicMock
+        from backend import operations_service
+
+        mock_r2 = MagicMock()
+        r2_env = {
+            "R2_ENDPOINT_URL": "https://example.r2.cloudflarestorage.com",
+            "R2_BUCKET_NAME": "pettycash-receipts",
+            "R2_ACCESS_KEY_ID": "test-key",
+            "R2_SECRET_ACCESS_KEY": "test-secret",
+            "BACKUP_DIR": os.path.join(self.tmp_dir.name, "backups"),
+        }
+        with patch.dict(os.environ, r2_env), patch(
+            "backend.operations_service._get_r2_client", return_value=mock_r2
+        ):
+            # First run: no backups exist -> creates backup and uploads to R2
+            first = operations_service.run_weekly_backup_if_due(max_age_days=7)
+            self.assertIsNotNone(first)
+            self.assertTrue(first["r2_key"].startswith("backups/"))
+            self.assertEqual(first["storage_location"], "Cloudflare R2 + PostgreSQL Database")
+            mock_r2.put_object.assert_called_once()
+
+            # Second run immediately after -> skips because latest backup < 7 days old
+            second = operations_service.run_weekly_backup_if_due(max_age_days=7)
+            self.assertIsNone(second)
+            mock_r2.put_object.assert_called_once()

@@ -12,6 +12,7 @@ import base64
 import datetime
 import hashlib
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -22,13 +23,15 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+logger = logging.getLogger("petty_cash.app")
+
 try:
     from backend import database
-    from backend.supporting_service import storage_root
+    from backend.supporting_service import storage_root, _r2_enabled, _r2_config, _get_r2_client
     from backend.observability import global_error_tracker, global_metrics_collector
 except ImportError:
     import database
-    from supporting_service import storage_root
+    from supporting_service import storage_root, _r2_enabled, _r2_config, _get_r2_client
     from observability import global_error_tracker, global_metrics_collector
 
 
@@ -319,7 +322,24 @@ def create_database_backup(destination_dir: Optional[str] = None) -> Dict[str, A
         "storage_location": "PostgreSQL Database",
     }
 
-    # Persist backup snapshot directly into Supabase database_backups table
+    # Persist backup snapshot to Cloudflare R2 if configured
+    if _r2_enabled():
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        r2_key = f"backups/{now_utc:%Y}/{now_utc:%m}/{backup_filename}"
+        try:
+            _get_r2_client().put_object(
+                Bucket=_r2_config()["bucket_name"],
+                Key=r2_key,
+                Body=file_bytes,
+                ContentType="application/x-sqlite3",
+            )
+            backup_info["r2_key"] = r2_key
+            backup_info["storage_location"] = "Cloudflare R2 + PostgreSQL Database"
+            logger.info(f"Uploaded database backup to Cloudflare R2: {r2_key}")
+        except Exception as exc:
+            logger.warning(f"Failed to upload backup snapshot to Cloudflare R2: {exc}")
+
+    # Persist backup snapshot directly into database_backups table
     b64_data = base64.b64encode(file_bytes).decode("ascii")
     try:
         with database.get_connection() as conn:
@@ -352,6 +372,58 @@ def create_database_backup(destination_dir: Optional[str] = None) -> Dict[str, A
     manifest_file.write_text(json.dumps(manifest, indent=2))
 
     return backup_info
+
+
+_BACKUP_SCHEDULER_STARTED = False
+_BACKUP_SCHEDULER_LOCK = threading.Lock()
+
+
+def run_weekly_backup_if_due(max_age_days: int = 7) -> Optional[Dict[str, Any]]:
+    """Create a database backup (and upload to R2) if none exists within max_age_days."""
+    backups = list_backups()
+    if backups:
+        latest_ts = backups[0].get("created_at")
+        if latest_ts:
+            try:
+                latest_dt = datetime.datetime.fromisoformat(str(latest_ts).replace("Z", "+00:00"))
+                if latest_dt.tzinfo is None:
+                    latest_dt = latest_dt.replace(tzinfo=datetime.timezone.utc)
+                age = datetime.datetime.now(datetime.timezone.utc) - latest_dt
+                if age < datetime.timedelta(days=max_age_days):
+                    return None
+            except Exception:
+                pass
+    return create_database_backup()
+
+
+def start_weekly_backup_scheduler() -> None:
+    """Start a lightweight background thread that ensures a weekly backup exists."""
+    global _BACKUP_SCHEDULER_STARTED
+    if os.getenv("PYTEST_CURRENT_TEST") or os.getenv("TESTING"):
+        return
+    if _BACKUP_SCHEDULER_STARTED:
+        return
+    with _BACKUP_SCHEDULER_LOCK:
+        if _BACKUP_SCHEDULER_STARTED:
+            return
+        _BACKUP_SCHEDULER_STARTED = True
+
+        def _loop() -> None:
+            time.sleep(30)
+            while True:
+                try:
+                    result = run_weekly_backup_if_due(max_age_days=7)
+                    if result:
+                        logger.info(f"Weekly automated backup completed: {result.get('backup_id')}")
+                except Exception as exc:
+                    logger.warning(f"Weekly automated backup check failed: {exc}")
+                time.sleep(6 * 3600)  # Re-check every 6 hours
+
+        threading.Thread(
+            target=_loop,
+            daemon=True,
+            name="pettycash-weekly-backup",
+        ).start()
 
 
 def list_backups() -> List[Dict[str, Any]]:

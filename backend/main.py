@@ -137,6 +137,7 @@ try:
         evaluate_alert_rules,
         simulate_alert_scenario,
         acknowledge_alert,
+        start_weekly_backup_scheduler,
     )
 except ImportError:
     import database
@@ -253,6 +254,7 @@ except ImportError:
         evaluate_alert_rules,
         simulate_alert_scenario,
         acknowledge_alert,
+        start_weekly_backup_scheduler,
     )
 
 OPENAPI_TAGS = [
@@ -339,6 +341,9 @@ setup_observability(os.getenv("LOG_LEVEL", "INFO"))
 
 # Initialize SQLite DB on startup
 init_db()
+
+if _is_prod or os.getenv("ENABLE_BACKUP_SCHEDULER") == "1":
+    start_weekly_backup_scheduler()
 
 # Correlation ID, request tracing, and rate limiting middleware
 app.add_middleware(CorrelationIdMiddleware)
