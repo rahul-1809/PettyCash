@@ -294,6 +294,8 @@ export const api = {
   },
   updateReportEntry: (entryId, data) =>
     request(`/reports/entries/${entryId}`, { method: 'PUT', body: data }),
+  deleteReportEntry: (entryId) =>
+    request(`/reports/entries/${entryId}`, { method: 'DELETE' }),
   getMonthlyExcelUrl: (month, startDate = null, endDate = null) => {
     const params = new URLSearchParams();
     if (startDate && endDate) {

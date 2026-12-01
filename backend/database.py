@@ -438,6 +438,8 @@ def update_session(
     invalidate_session_caches(session_id)
     existing = get_session(session_id)
     created_by = None
+    synced_fingerprints = []
+    synced_to_reports_at = None
     if existing and existing.get("data"):
         old_data = existing["data"]
         if source_excel_base64 is None:
@@ -445,6 +447,8 @@ def update_session(
         if source_excel_filename is None:
             source_excel_filename = old_data.get("source_excel_filename")
         created_by = old_data.get("created_by")
+        synced_fingerprints = old_data.get("synced_fingerprints") or []
+        synced_to_reports_at = old_data.get("synced_to_reports_at")
 
     ts = now_iso()
     tx_count = len(transactions)
@@ -454,6 +458,8 @@ def update_session(
         "source_excel_base64": source_excel_base64,
         "source_excel_filename": source_excel_filename,
         "created_by": created_by,
+        "synced_fingerprints": synced_fingerprints,
+        "synced_to_reports_at": synced_to_reports_at,
     }
     marker = _placeholder()
     values = [

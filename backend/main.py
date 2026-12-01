@@ -116,6 +116,7 @@ try:
         generate_monthly_zip_bundle,
         generate_legacy_12col_excel,
         update_report_entry,
+        delete_report_entry,
         sync_session_to_reports,
     )
     from backend.observability import (
@@ -235,6 +236,7 @@ except ImportError:
         generate_monthly_zip_bundle,
         generate_legacy_12col_excel,
         update_report_entry,
+        delete_report_entry,
         sync_session_to_reports,
     )
     from observability import (
@@ -399,6 +401,7 @@ class TransactionItem(BaseModel):
     status: Optional[str] = "NA"
     supportings: List[dict] = Field(default_factory=list)
     notes: Optional[str] = ""
+    synced_to_reports: Optional[bool] = False
 
 
 class RecalculateRequest(BaseModel):
@@ -1780,6 +1783,20 @@ def api_update_report_entry(
             project_name=req.project,
             notes=req.notes,
         )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/reports/entries/{entry_id}", tags=["Reports & Exports"], summary="Delete a posted report entry (Finance)")
+def api_delete_report_entry(
+    entry_id: str,
+    finance: dict = Depends(require_roles("Finance")),
+):
+    """Allow Finance to delete a posted report entry and automatically reconcile vault balance."""
+    try:
+        return delete_report_entry(entry_id=entry_id, actor_id=finance["id"])
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

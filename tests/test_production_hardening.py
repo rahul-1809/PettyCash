@@ -468,3 +468,45 @@ class ProductionHardeningTests(unittest.TestCase):
         # Vault balance reconciled from -200 to +800 (payment reduced by 1000)
         bal_after = self.client.get("/api/cash-balance").json()
         self.assertEqual(float(bal_after["current_balance"]), 800.0)
+
+        # Add a 3rd row to the SAME session, save, and sync again -> only the new row is moved
+        upd_sess = self.client.put(
+            f"/api/sessions/{session_id}",
+            json={
+                "name": "Excel Import",
+                "opening_balance": 1000.0,
+                "start_date": "2026-11-01",
+                "end_date": "2026-12-31",
+                "transactions": [
+                    {"date": "2026-12-05", "ledger": "Travel", "memo": "Flight", "receipt": 0, "payment": 1500, "category": "Travel", "project": "ProjA"},
+                    {"date": "2026-11-10", "ledger": "Cash", "memo": "Topup", "receipt": 300, "payment": 0, "category": "Cash replenishment", "project": "HQ"},
+                    {"date": "2026-12-08", "ledger": "Office", "memo": "Stationery", "receipt": 0, "payment": 200, "category": "Supplies", "project": "ProjB"},
+                ],
+            },
+        )
+        self.assertEqual(upd_sess.status_code, 200)
+
+        sync2_res = self.client.post(f"/api/sessions/{session_id}/sync-to-reports")
+        self.assertEqual(sync2_res.status_code, 200)
+        self.assertEqual(sync2_res.json()["imported_receipts"], 0)
+        self.assertEqual(sync2_res.json()["imported_payments"], 1)
+
+        # Verify unique projects, ledgers, and categories were synced into catalog tables
+        with database.get_connection() as conn:
+            proj_names = {r["name"] for r in conn.execute("SELECT name FROM projects").fetchall()}
+            ledg_names = {r["name"] for r in conn.execute("SELECT name FROM ledgers").fetchall()}
+            cat_names = {r["name"] for r in conn.execute("SELECT name FROM categories").fetchall()}
+        self.assertIn("ProjB", proj_names)
+        self.assertIn("Office", ledg_names)
+        self.assertIn("Supplies", cat_names)
+
+        # Balance should now be 800 - 200 = 600
+        self.assertEqual(float(self.client.get("/api/cash-balance").json()["current_balance"]), 600.0)
+
+        # Delete the edited Flight entry from Reports -> balance returns to 600 + 500 = 1100
+        del_res = self.client.delete(f"/api/reports/entries/{entry_id}")
+        self.assertEqual(del_res.status_code, 200)
+        self.assertEqual(float(self.client.get("/api/cash-balance").json()["current_balance"]), 1100.0)
+        dec_after_del = self.client.get("/api/reports/monthly?month=2026-12").json()
+        self.assertEqual(dec_after_del["posted_count"], 1)
+        self.assertEqual(dec_after_del["posted_entries"][0]["description"], "Stationery")

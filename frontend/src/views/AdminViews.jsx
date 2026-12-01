@@ -874,6 +874,27 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
     }
   };
 
+  const handleDeleteReportEntry = async (tx) => {
+    const desc = tx.description || tx.memo || 'this entry';
+    if (!window.confirm(`Delete "${desc}" (${tx.date}) from Reports and reconcile vault balance?`)) {
+      return;
+    }
+    try {
+      setIsSubmitting(true);
+      await api.deleteReportEntry(tx.id);
+      addToast({
+        type: 'success',
+        title: 'Entry Deleted',
+        message: 'Report entry deleted and vault balance reconciled.',
+      });
+      loadData();
+    } catch (err) {
+      addToast({ type: 'error', title: 'Delete Failed', message: err.message });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleDownloadExcel = async () => {
     const useRange = reportRangeMode === 'range' && reportStartAt && reportEndAt;
     const label = useRange ? `${reportStartAt.slice(0, 10)}_to_${reportEndAt.slice(0, 10)}` : reportMonth;
@@ -2745,15 +2766,27 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                           </td>
                           {isFinance && (
                             <td className="py-2 px-3 border border-slate-800 text-right font-sans whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenEditReportEntry(tx)}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 text-[11px] font-semibold border border-slate-700 cursor-pointer"
-                                title="Edit report entry"
-                              >
-                                <Pencil className="w-3 h-3" />
-                                Edit
-                              </button>
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditReportEntry(tx)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 text-[11px] font-semibold border border-slate-700 cursor-pointer"
+                                  title="Edit report entry"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSubmitting}
+                                  onClick={() => handleDeleteReportEntry(tx)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-rose-950/80 text-rose-400 hover:text-rose-300 text-[11px] font-semibold border border-slate-700 hover:border-rose-800 cursor-pointer disabled:opacity-50"
+                                  title="Delete report entry"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Delete
+                                </button>
+                              </div>
                             </td>
                           )}
                         </tr>
@@ -2992,15 +3025,27 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                           </td>
                           {isFinance && (
                             <td className="py-2 px-3 border border-slate-800 text-right font-sans whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenEditReportEntry(tx)}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 text-[11px] font-semibold border border-slate-700 cursor-pointer"
-                                title="Edit report entry"
-                              >
-                                <Pencil className="w-3 h-3" />
-                                Edit
-                              </button>
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditReportEntry(tx)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 text-[11px] font-semibold border border-slate-700 cursor-pointer"
+                                  title="Edit report entry"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSubmitting}
+                                  onClick={() => handleDeleteReportEntry(tx)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-rose-950/80 text-rose-400 hover:text-rose-300 text-[11px] font-semibold border border-slate-700 hover:border-rose-800 cursor-pointer disabled:opacity-50"
+                                  title="Delete report entry"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Delete
+                                </button>
+                              </div>
                             </td>
                           )}
                         </tr>

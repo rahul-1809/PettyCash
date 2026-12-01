@@ -849,6 +849,110 @@ def update_report_entry(
     return {"id": entry_id, "updated": True, "effective_date": clean_date, "amount": float(new_amt)}
 
 
+def delete_report_entry(entry_id: str, actor_id: str) -> Dict[str, Any]:
+    """Allow Finance to delete a posted report row and reverse its vault balance effect."""
+    try:
+        from backend.financial_control_service import validate_date_not_in_closed_period
+        from backend.audit_service import record_audit_event
+        from backend.domain_repository import invalidate_domain_cache
+    except ImportError:
+        from financial_control_service import validate_date_not_in_closed_period
+        from audit_service import record_audit_event
+        from domain_repository import invalidate_domain_cache
+
+    timestamp = database.now_iso()
+    marker = database._placeholder()
+
+    with database.get_connection() as connection:
+        le = connection.execute(
+            f"SELECT * FROM ledger_entries WHERE id = {marker} AND is_reversed = 0",
+            (entry_id,),
+        ).fetchone()
+
+        if le:
+            le = dict(le)
+            validate_date_not_in_closed_period(connection, le["effective_date"])
+            amt = Decimal(str(le["amount"]))
+            account_id = le["cash_account_id"] or "system-main-cash"
+            delta = -amt if le["entry_type"] == "RECEIPT" else amt
+
+            connection.execute(
+                f"""
+                UPDATE cash_account_balances
+                SET current_balance = current_balance + {marker},
+                    version = version + 1,
+                    updated_at = {marker}
+                WHERE cash_account_id = {marker}
+                """,
+                (str(delta), timestamp, account_id),
+            )
+            connection.execute(
+                f"UPDATE ledger_entries SET is_reversed = 1 WHERE id = {marker}",
+                (entry_id,),
+            )
+            if le.get("company_receipt_id"):
+                connection.execute(
+                    f"UPDATE company_receipts SET is_reversed = 1 WHERE id = {marker}",
+                    (le["company_receipt_id"],),
+                )
+            if le.get("request_id"):
+                connection.execute(
+                    f"UPDATE petty_cash_requests SET is_reversed = 1, updated_at = {marker} WHERE id = {marker}",
+                    (timestamp, le["request_id"]),
+                )
+            record_audit_event(
+                connection=connection,
+                actor_user_id=actor_id,
+                action="REPORT_ENTRY_DELETED",
+                entity_type="ledger_entry",
+                entity_id=entry_id,
+                before={"effective_date": le["effective_date"], "amount": str(amt), "description": le["description"]},
+                correlation_id=entry_id,
+            )
+            connection.commit()
+        else:
+            adj = connection.execute(
+                f"SELECT * FROM ledger_adjustments WHERE id = {marker} AND adjustment_type != 'REVERSAL'",
+                (entry_id,),
+            ).fetchone()
+            if not adj:
+                raise LookupError("Report entry not found.")
+            adj = dict(adj)
+            validate_date_not_in_closed_period(connection, adj["effective_date"])
+            amt = Decimal(str(adj["amount"]))
+            account_id = adj["cash_account_id"] or "system-main-cash"
+            delta = -amt if adj["direction"] == "INFLOW" else amt
+
+            connection.execute(
+                f"""
+                UPDATE cash_account_balances
+                SET current_balance = current_balance + {marker},
+                    version = version + 1,
+                    updated_at = {marker}
+                WHERE cash_account_id = {marker}
+                """,
+                (str(delta), timestamp, account_id),
+            )
+            connection.execute(
+                f"DELETE FROM ledger_adjustments WHERE id = {marker}",
+                (entry_id,),
+            )
+            record_audit_event(
+                connection=connection,
+                actor_user_id=actor_id,
+                action="REPORT_ENTRY_DELETED",
+                entity_type="ledger_adjustment",
+                entity_id=entry_id,
+                before={"effective_date": adj["effective_date"], "amount": str(amt), "reason": adj["reason"]},
+                correlation_id=entry_id,
+            )
+            connection.commit()
+
+    invalidate_report_cache()
+    invalidate_domain_cache()
+    return {"id": entry_id, "deleted": True}
+
+
 def _parse_session_tx_date(raw_date: Any) -> str:
     """Normalize spreadsheet date strings (YYYY-MM-DD, DD/MM/YYYY, DD.MM.YYYY, DD-MM-YYYY) to YYYY-MM-DD."""
     s = str(raw_date or "").strip()
@@ -890,14 +994,13 @@ def sync_session_to_reports(
         raise LookupError("Spreadsheet session not found.")
 
     data_dict = dict(session.get("data") or {})
-    if data_dict.get("synced_to_reports_at"):
-        raise ValueError("This session has already been moved to Reports.")
-
     raw_txs = data_dict.get("transactions") or []
     if not raw_txs:
         raise ValueError("This session has no transactions to move to Reports.")
 
-    # Normalize & sort chronologically by date
+    synced_fps = set(data_dict.get("synced_fingerprints") or [])
+
+    # Normalize & collect only unsynced rows
     normalized_txs = []
     for idx, tx in enumerate(raw_txs):
         rec = Decimal(str(tx.get("receipt") or 0)).quantize(Decimal("0.01"))
@@ -905,20 +1008,31 @@ def sync_session_to_reports(
         if rec <= 0 and pay <= 0:
             continue
         tx_date = _parse_session_tx_date(tx.get("date"))
+        ledger_val = (tx.get("ledger") or "General").strip() or "General"
+        desc_val = (tx.get("memo") or tx.get("description") or "Imported transaction").strip() or "Imported transaction"
+        cat_val = (tx.get("category") or "").strip()
+        proj_val = (tx.get("project") or "General").strip() or "General"
+        notes_val = (tx.get("notes") or "").strip()
+
+        fp = tx.get("id") or f"{tx_date}|{ledger_val}|{desc_val}|{rec}|{pay}|{proj_val}|{cat_val}|{idx}"
+        if tx.get("synced_to_reports") is True or fp in synced_fps:
+            continue
+
         normalized_txs.append({
             "idx": idx,
+            "fp": fp,
             "date": tx_date,
-            "ledger": (tx.get("ledger") or "General").strip() or "General",
-            "description": (tx.get("memo") or tx.get("description") or "Imported transaction").strip() or "Imported transaction",
+            "ledger": ledger_val,
+            "description": desc_val,
             "receipt": rec,
             "payment": pay,
-            "category": (tx.get("category") or "").strip(),
-            "project": (tx.get("project") or "General").strip() or "General",
-            "notes": (tx.get("notes") or "").strip(),
+            "category": cat_val,
+            "project": proj_val,
+            "notes": notes_val,
         })
 
     if not normalized_txs:
-        raise ValueError("No non-zero receipt or payment rows found in this session.")
+        raise ValueError("All transactions in this session have already been moved to Reports.")
 
     normalized_txs.sort(key=lambda item: (item["date"], item["idx"]))
     timestamp = database.now_iso()
@@ -939,6 +1053,8 @@ def sync_session_to_reports(
             validate_date_not_in_closed_period(connection, tx["date"])
             proj_id = _resolve_or_create_catalog_id(connection, "projects", tx["project"], timestamp)
             ledg_id = _resolve_or_create_catalog_id(connection, "ledgers", tx["ledger"], timestamp)
+            if tx["category"]:
+                _resolve_or_create_catalog_id(connection, "categories", tx["category"], timestamp)
 
             if tx["receipt"] > 0:
                 rc_id = secrets.token_urlsafe(18)
@@ -1059,6 +1175,12 @@ def sync_session_to_reports(
                 (str(net_delta), timestamp, cash_account_id),
             )
 
+        for tx in normalized_txs:
+            raw_txs[tx["idx"]]["synced_to_reports"] = True
+            synced_fps.add(tx["fp"])
+
+        data_dict["transactions"] = raw_txs
+        data_dict["synced_fingerprints"] = sorted(synced_fps)
         data_dict["synced_to_reports_at"] = timestamp
         data_dict["synced_by"] = finance_user_id
         connection.execute(
@@ -1090,6 +1212,7 @@ def sync_session_to_reports(
         "imported_receipts": imported_receipts,
         "imported_payments": imported_payments,
         "net_delta": float(net_delta),
+        "transactions": raw_txs,
     }
 
 

@@ -527,6 +527,10 @@ export default function SpreadsheetTool() {
       if (!res.ok) {
         throw new Error(data.detail || 'Failed to move session to Reports.');
       }
+      if (Array.isArray(data.transactions)) {
+        setTransactions(data.transactions);
+      }
+      api.clearCache();
       showToast(
         `Moved ${data.imported_receipts} receipt(s) and ${data.imported_payments} payment(s) into Reports!`
       );
