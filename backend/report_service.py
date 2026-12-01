@@ -103,22 +103,102 @@ def invalidate_report_cache() -> None:
         pass
 
 
-def get_monthly_report_data(month_str: str, cash_account_id: str = "system-main-cash") -> Dict[str, Any]:
-    """Compile comprehensive authoritative monthly report data.
+def _normalize_iso_boundary(value: str, is_end: bool) -> Tuple[str, Optional[str]]:
+    """Parse 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM[:SS][Z]' into (date_str, optional_utc_ts)."""
+    raw = (value or "").strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        datetime.date.fromisoformat(raw)
+        return raw, None
+    m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:Z)?", raw)
+    if not m:
+        raise ValueError("Date/timestamp must be in YYYY-MM-DD or YYYY-MM-DDTHH:MM format.")
+    day_str, hh, mm, ss = m.group(1), m.group(2), m.group(3), m.group(4)
+    datetime.date.fromisoformat(day_str)
+    if ss is None:
+        ss = "59" if is_end else "00"
+    ts_str = f"{day_str}T{hh}:{mm}:{ss}Z"
+    datetime.datetime.strptime(ts_str, "%Y-%m-%dT%H:%M:%SZ")
+    return day_str, ts_str
+
+
+def parse_report_bounds(
+    month_str: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Resolve either YYYY-MM or custom start_date/end_date into query bounds."""
+    if start_date or end_date:
+        if not (start_date and end_date):
+            raise ValueError("Both start_date and end_date are required for custom range reports.")
+        s_day, s_ts = _normalize_iso_boundary(start_date, is_end=False)
+        e_day, e_ts = _normalize_iso_boundary(end_date, is_end=True)
+        has_time = (s_ts is not None) or (e_ts is not None)
+        eff_s_ts = s_ts or f"{s_day}T00:00:00Z"
+        eff_e_ts = e_ts or f"{e_day}T23:59:59Z"
+        if eff_s_ts > eff_e_ts:
+            raise ValueError("Start timestamp must be before or equal to end timestamp.")
+        s_dt = datetime.date.fromisoformat(s_day)
+        label = f"{start_date.strip()} to {end_date.strip()}"
+        slug = f"{s_day}_to_{e_day}".replace("-", "_")
+        return {
+            "mode": "range",
+            "month": f"{s_day}_to_{e_day}",
+            "month_name": label,
+            "year": s_dt.year,
+            "start_date": s_day,
+            "end_date": e_day,
+            "has_time": has_time,
+            "start_ts": eff_s_ts if has_time else None,
+            "end_ts": eff_e_ts if has_time else None,
+            "period_label": label,
+            "period_slug": slug,
+        }
+
+    selected_month = month_str or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m")
+    s_day, e_day, year, month = parse_month_bounds(selected_month)
+    m_name = calendar.month_name[month]
+    return {
+        "mode": "month",
+        "month": selected_month,
+        "month_name": m_name,
+        "year": year,
+        "start_date": s_day,
+        "end_date": e_day,
+        "has_time": False,
+        "start_ts": None,
+        "end_ts": None,
+        "period_label": f"{m_name} {year}",
+        "period_slug": selected_month.replace("-", "_"),
+    }
+
+
+def get_monthly_report_data(
+    month_str: Optional[str] = None,
+    cash_account_id: str = "system-main-cash",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Compile comprehensive authoritative report data for a month or custom date/timestamp range.
     
     Excludes unposted/pending requests from posted totals and balances.
     Calculates exact opening balance, daily cash movements, and spending breakdowns.
     """
+    bounds = parse_report_bounds(month_str=month_str, start_date=start_date, end_date=end_date)
     is_testing = os.getenv("TESTING") == "1" or "PYTEST_CURRENT_TEST" in os.environ
-    cache_key = f"{month_str}:{cash_account_id}"
+    cache_key = f"{bounds['month']}:{bounds['start_ts'] or ''}:{bounds['end_ts'] or ''}:{cash_account_id}"
     now = time.time()
     if not is_testing and cache_key in _REPORT_CACHE:
         cached_ts, cached_data = _REPORT_CACHE[cache_key]
         if now - cached_ts < _REPORT_CACHE_TTL:
             return cached_data
 
-    start_date, end_date, year, month = parse_month_bounds(month_str)
-    month_name = calendar.month_name[month]
+    start_date = bounds["start_date"]
+    end_date = bounds["end_date"]
+    month_name = bounds["month_name"]
+    year = bounds["year"]
+    has_time = bounds["has_time"]
+    start_ts = bounds["start_ts"]
+    end_ts = bounds["end_ts"]
     marker = database._placeholder()
 
     with database.get_connection() as connection:
@@ -253,6 +333,31 @@ def get_monthly_report_data(month_str: str, cash_account_id: str = "system-main-
         for adj in adj_rows:
             combined_items.append({"source": "adjustment", "row": dict(adj), "date": adj["effective_date"], "created_at": adj["created_at"]})
         combined_items.sort(key=lambda x: (x["date"], x["created_at"]))
+
+        # If custom timestamp bounds include time-of-day, adjust opening balance for
+        # pre-start_ts entries on start_date and exclude post-end_ts entries on end_date.
+        if has_time:
+            filtered_items = []
+            for item in combined_items:
+                item_ts = item["created_at"] or ""
+                if item["date"] == start_date and start_ts and item_ts < start_ts:
+                    r = item["row"]
+                    amt = Decimal(str(r["amount"]))
+                    if item["source"] == "ledger_entry":
+                        if r["entry_type"] == "RECEIPT":
+                            opening_balance += amt
+                        else:
+                            opening_balance -= amt
+                    else:
+                        if r["direction"] == "INFLOW":
+                            opening_balance += amt
+                        else:
+                            opening_balance -= amt
+                    continue
+                if item["date"] == end_date and end_ts and item_ts > end_ts:
+                    continue
+                filtered_items.append(item)
+            combined_items = filtered_items
 
         # Build normalized posted entries with running balance
         running_balance = opening_balance
@@ -494,8 +599,11 @@ def get_monthly_report_data(month_str: str, cash_account_id: str = "system-main-
                 })
 
         result_data = {
-            "month": month_str,
+            "month": bounds["month"],
             "month_name": month_name,
+            "period_label": bounds["period_label"],
+            "period_slug": bounds["period_slug"],
+            "mode": bounds["mode"],
             "year": year,
             "start_date": start_date,
             "end_date": end_date,
@@ -1083,17 +1191,17 @@ tr:hover {{ background: rgba(30, 41, 59, 0.4); }}
 
 # ─── Monthly ZIP Bundle Generation ───────────────────────────────────────────
 
-def generate_monthly_zip_bundle(month_str: str) -> io.BytesIO:
-    """Generate complete monthly ZIP package containing the workbook and all supporting documents.
-    
-    Structure of ZIP:
-    ├── Petty_Cash_Report_YYYY_MM.xlsx
-    ├── evidence_viewer.html
-    └── supportings/
-        ├── req12345_bill1.pdf
-        └── req67890_receipt.png
-    """
-    report_data = get_monthly_report_data(month_str)
+def generate_monthly_zip_bundle(
+    month_str: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> io.BytesIO:
+    """Generate complete ZIP package containing the workbook and all supporting documents."""
+    report_data = get_monthly_report_data(
+        month_str=month_str,
+        start_date=start_date,
+        end_date=end_date,
+    )
     zip_buffer = io.BytesIO()
     root_dir = storage_root()
 
@@ -1138,7 +1246,8 @@ def generate_monthly_zip_bundle(month_str: str) -> io.BytesIO:
 
         # 2. Add Excel workbook with relative links pointing to supportings/
         excel_stream = generate_monthly_excel(report_data, relative_supporting_prefix="supportings")
-        workbook_filename = f"Petty_Cash_Report_{report_data['month'].replace('-', '_')}.xlsx"
+        slug = report_data.get("period_slug") or report_data["month"].replace("-", "_")
+        workbook_filename = f"Petty_Cash_Report_{slug}.xlsx"
         archive.writestr(workbook_filename, excel_stream.getvalue())
 
         # 3. Add offline Evidence Viewer HTML

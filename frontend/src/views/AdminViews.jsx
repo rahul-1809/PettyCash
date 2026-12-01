@@ -73,6 +73,15 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
   const [recentErrors, setRecentErrors] = useState([]);
   const [monthlyReport, setMonthlyReport] = useState(null);
   const [reportMonth, setReportMonth] = useState(new Date().toISOString().substring(0, 7));
+  const [reportRangeMode, setReportRangeMode] = useState('month'); // 'month' | 'range'
+  const [reportStartAt, setReportStartAt] = useState(() => {
+    const now = new Date();
+    return `${now.toISOString().substring(0, 7)}-01T00:00`;
+  });
+  const [reportEndAt, setReportEndAt] = useState(() => {
+    const now = new Date();
+    return `${now.toISOString().substring(0, 10)}T23:59`;
+  });
   const [reportActiveTab, setReportActiveTab] = useState('summary'); // 'summary' | 'sheet' | 'analytics'
   const [reportSearchTerm, setReportSearchTerm] = useState('');
   const [reportSelectedProject, setReportSelectedProject] = useState('ALL');
@@ -257,7 +266,17 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
 
       // 6. Reports & Charts: needed in admin_reports & Finance dashboard
       if (currentView === 'admin_reports' || (currentView === 'admin_dashboard' && isFinance)) {
-        promises.push(api.getMonthlyReport(reportMonth).then(d => setMonthlyReport(d)).catch(() => null));
+        const useRange = reportRangeMode === 'range' && reportStartAt && reportEndAt;
+        promises.push(
+          api
+            .getMonthlyReport(
+              useRange ? null : reportMonth,
+              useRange ? reportStartAt : null,
+              useRange ? reportEndAt : null
+            )
+            .then(d => setMonthlyReport(d))
+            .catch(() => null)
+        );
       }
 
       // 7. Users & Assignments: needed in admin_users, director dashboard, & finance_assignments
@@ -298,12 +317,12 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
 
   useEffect(() => {
     loadData();
-  }, [currentView, reportMonth]);
+  }, [currentView, reportMonth, reportRangeMode, reportStartAt, reportEndAt]);
 
   // Reset pagination on filter adjustments
   useEffect(() => {
     setReportSheetPage(1);
-  }, [reportMonth, reportSearchTerm, reportSelectedProject, reportSelectedLedger]);
+  }, [reportMonth, reportRangeMode, reportStartAt, reportEndAt, reportSearchTerm, reportSelectedProject, reportSelectedLedger]);
 
   useEffect(() => {
     setAuditPage(1);
@@ -838,23 +857,29 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
   };
 
   const handleDownloadExcel = async () => {
+    const useRange = reportRangeMode === 'range' && reportStartAt && reportEndAt;
+    const label = useRange ? `${reportStartAt.slice(0, 10)}_to_${reportEndAt.slice(0, 10)}` : reportMonth;
     try {
       setDownloadingExcel(true);
       await api.downloadFile(
-        api.getMonthlyExcelUrl(reportMonth),
-        `petty_cash_report_${reportMonth}.xlsx`
+        api.getMonthlyExcelUrl(
+          useRange ? null : reportMonth,
+          useRange ? reportStartAt : null,
+          useRange ? reportEndAt : null
+        ),
+        `petty_cash_report_${label}.xlsx`
       );
       addToast({
         type: 'success',
         title: 'Download Complete',
-        message: `Excel sheet for ${reportMonth} downloaded successfully.`,
+        message: `Excel sheet for ${label} downloaded successfully.`,
       });
     } catch (err) {
       console.error(err);
       addToast({
         type: 'error',
         title: 'Download Failed',
-        message: err.message || 'Could not download monthly Excel report.',
+        message: err.message || 'Could not download Excel report.',
       });
     } finally {
       setDownloadingExcel(false);
@@ -862,16 +887,22 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
   };
 
   const handleDownloadZip = async () => {
+    const useRange = reportRangeMode === 'range' && reportStartAt && reportEndAt;
+    const label = useRange ? `${reportStartAt.slice(0, 10)}_to_${reportEndAt.slice(0, 10)}` : reportMonth;
     try {
       setDownloadingZip(true);
       await api.downloadFile(
-        api.getMonthlyZipUrl(reportMonth),
-        `petty_cash_evidence_${reportMonth}.zip`
+        api.getMonthlyZipUrl(
+          useRange ? null : reportMonth,
+          useRange ? reportStartAt : null,
+          useRange ? reportEndAt : null
+        ),
+        `petty_cash_evidence_${label}.zip`
       );
       addToast({
         type: 'success',
         title: 'Download Complete',
-        message: `ZIP evidence bundle for ${reportMonth} downloaded successfully.`,
+        message: `ZIP evidence bundle for ${label} downloaded successfully.`,
       });
     } catch (err) {
       console.error(err);
@@ -2177,13 +2208,53 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                 Audit-reconciled financial workbooks and packaged ZIP bundles with relative voucher hyperlinks.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <input
-                type="month"
-                value={reportMonth}
-                onChange={(e) => setReportMonth(e.target.value)}
-                className="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-md text-xs text-slate-100 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-md border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setReportRangeMode('month')}
+                  className={`px-2.5 py-1 rounded cursor-pointer font-medium ${
+                    reportRangeMode === 'month' ? 'bg-emerald-600 text-slate-950 font-bold' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  By Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReportRangeMode('range')}
+                  className={`px-2.5 py-1 rounded cursor-pointer font-medium ${
+                    reportRangeMode === 'range' ? 'bg-emerald-600 text-slate-950 font-bold' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Custom Range
+                </button>
+              </div>
+              {reportRangeMode === 'month' ? (
+                <input
+                  type="month"
+                  value={reportMonth}
+                  onChange={(e) => setReportMonth(e.target.value)}
+                  className="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-md text-xs text-slate-100 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="datetime-local"
+                    value={reportStartAt}
+                    onChange={(e) => setReportStartAt(e.target.value)}
+                    className="px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-md text-xs text-slate-100 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    title="From timestamp"
+                  />
+                  <span className="text-xs text-slate-500">to</span>
+                  <input
+                    type="datetime-local"
+                    value={reportEndAt}
+                    onChange={(e) => setReportEndAt(e.target.value)}
+                    className="px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-md text-xs text-slate-100 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    title="To timestamp"
+                  />
+                </div>
+              )}
               <button
                 type="button"
                 onClick={loadData}

@@ -168,3 +168,73 @@ class ProductionHardeningTests(unittest.TestCase):
             )
             mock_r2.get_object.assert_called_once()
             self.assertEqual(downloaded_path.read_bytes(), pdf_bytes)
+
+    def test_custom_timestamp_range_report_and_exports(self):
+        # Log in as Director
+        login_res = self.client.post(
+            "/api/auth/login",
+            json={"email": "director@example.com", "password": "DirectorStrongPassword123!"},
+        )
+        self.assertEqual(login_res.status_code, 200)
+
+        # Seed main cash account and 3 ledger entries across different timestamps
+        with database.get_connection() as conn:
+            dir_row = conn.execute("SELECT id FROM users WHERE email='director@example.com'").fetchone()
+            conn.execute(
+                "UPDATE cash_accounts SET opening_balance = 1000.00 WHERE id = 'system-main-cash'"
+            )
+            conn.execute(
+                "UPDATE cash_account_balances SET current_balance = 1200.00 WHERE cash_account_id = 'system-main-cash'"
+            )
+            # Entry 1: Before range (2026-11-05) -> +500 inflow -> opening for 11-10..11-12T15:00 should be 1500
+            conn.execute(
+                "INSERT INTO ledger_adjustments (id, cash_account_id, adjustment_type, direction, amount, effective_date, reason, created_by, created_at) "
+                "VALUES ('adj-1', 'system-main-cash', 'ADJUSTMENT', 'INFLOW', 500.00, '2026-11-05', 'Before range', ?, '2026-11-05T10:00:00Z')",
+                (dir_row["id"],),
+            )
+            # Entry 2: Inside range (2026-11-12T10:30:00Z) -> -200 outflow
+            conn.execute(
+                "INSERT INTO ledger_adjustments (id, cash_account_id, adjustment_type, direction, amount, effective_date, reason, created_by, created_at) "
+                "VALUES ('adj-2', 'system-main-cash', 'ADJUSTMENT', 'OUTFLOW', 200.00, '2026-11-12', 'Inside range', ?, '2026-11-12T10:30:00Z')",
+                (dir_row["id"],),
+            )
+            # Entry 3: After range (2026-11-12T18:00:00Z, after end_ts 15:00) -> -100 outflow
+            conn.execute(
+                "INSERT INTO ledger_adjustments (id, cash_account_id, adjustment_type, direction, amount, effective_date, reason, created_by, created_at) "
+                "VALUES ('adj-3', 'system-main-cash', 'ADJUSTMENT', 'OUTFLOW', 100.00, '2026-11-12', 'After end_ts', ?, '2026-11-12T18:00:00Z')",
+                (dir_row["id"],),
+            )
+            conn.commit()
+
+        res = self.client.get(
+            "/api/reports/monthly",
+            params={"start_date": "2026-11-10T00:00", "end_date": "2026-11-12T15:00"},
+        )
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["mode"], "range")
+        self.assertEqual(data["opening_balance"], 1500.0)
+        self.assertEqual(data["total_receipts"], 0.0)
+        self.assertEqual(data["total_payments"], 200.0)
+        self.assertEqual(data["closing_balance"], 1300.0)
+        self.assertEqual(data["posted_count"], 1)
+
+        excel_res = self.client.get(
+            "/api/reports/monthly/excel",
+            params={"start_date": "2026-11-10T00:00", "end_date": "2026-11-12T15:00"},
+        )
+        self.assertEqual(excel_res.status_code, 200)
+        self.assertIn("2026_11_10_to_2026_11_12.xlsx", excel_res.headers.get("content-disposition", ""))
+
+        zip_res = self.client.get(
+            "/api/reports/monthly/zip",
+            params={"start_date": "2026-11-10T00:00", "end_date": "2026-11-12T15:00"},
+        )
+        self.assertEqual(zip_res.status_code, 200)
+        self.assertIn("2026_11_10_to_2026_11_12.zip", zip_res.headers.get("content-disposition", ""))
+
+        bad_res = self.client.get(
+            "/api/reports/monthly",
+            params={"start_date": "2026-11-15", "end_date": "2026-11-10"},
+        )
+        self.assertEqual(bad_res.status_code, 400)

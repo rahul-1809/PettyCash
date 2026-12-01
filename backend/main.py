@@ -1728,37 +1728,42 @@ def api_delete_legacy_session(
 
 # ─── Phase 8: Reporting & Standardized 12-Column Exports ──────────────────────
 
-@app.get("/api/reports/monthly", tags=["Reports & Exports"], summary="Get monthly report data")
+@app.get("/api/reports/monthly", tags=["Reports & Exports"], summary="Get monthly or custom-range report data")
 def api_get_monthly_report(
     month: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
     user: dict = Depends(require_roles("Director", "Finance", "Manager")),
 ):
-    """Monthly report showing posted totals, daily movement, breakdowns, and unposted requests."""
-    selected_month = month or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m")
+    """Report showing posted totals, daily movement, breakdowns, and unposted requests for a month or custom date/timestamp range."""
+    selected_month = month or (None if (start_date or end_date) else datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m"))
     try:
-        return get_monthly_report_data(selected_month)
+        return get_monthly_report_data(selected_month, start_date=start_date, end_date=end_date)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.get("/api/reports/monthly/excel", tags=["Reports & Exports"], summary="Export monthly report as multi-sheet Excel")
+@app.get("/api/reports/monthly/excel", tags=["Reports & Exports"], summary="Export monthly or custom-range report as multi-sheet Excel")
 def api_export_monthly_excel(
     request: Request,
     month: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
     user: dict = Depends(require_roles("Director", "Finance", "Manager")),
 ):
-    """Export monthly report to an Excel workbook using the standardized 12-column schema."""
-    selected_month = month or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m")
+    """Export report to an Excel workbook using the standardized 12-column schema."""
+    selected_month = month or (None if (start_date or end_date) else datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m"))
     try:
-        report_data = get_monthly_report_data(selected_month)
+        report_data = get_monthly_report_data(selected_month, start_date=start_date, end_date=end_date)
         base_url = (os.getenv("APP_BASE_URL") or str(request.base_url)).rstrip("/")
         buf = generate_monthly_excel(report_data, web_base_url=base_url)
-        filename = f"Petty_Cash_Report_{selected_month.replace('-', '_')}.xlsx"
+        slug = report_data.get("period_slug") or report_data["month"].replace("-", "_")
+        filename = f"Petty_Cash_Report_{slug}.xlsx"
         record_audit_event(
             actor_user_id=user["id"],
             action="MONTHLY_EXCEL_EXPORTED",
             entity_type="monthly_report",
-            entity_id=selected_month,
+            entity_id=report_data["month"],
         )
         return StreamingResponse(
             buf,
@@ -1769,21 +1774,25 @@ def api_export_monthly_excel(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.get("/api/reports/monthly/zip", tags=["Reports & Exports"], summary="Export monthly report bundle as ZIP (Director, Finance, Manager)")
+@app.get("/api/reports/monthly/zip", tags=["Reports & Exports"], summary="Export monthly or custom-range report bundle as ZIP (Director, Finance, Manager)")
 def api_export_monthly_zip(
     month: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
     admin: dict = Depends(require_roles("Director", "Finance", "Manager")),
 ):
-    """Export monthly ZIP package containing 12-column workbook with relative links, offline evidence viewer, and all supporting files."""
-    selected_month = month or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m")
+    """Export ZIP package containing 12-column workbook with relative links, offline evidence viewer, and all supporting files."""
+    selected_month = month or (None if (start_date or end_date) else datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m"))
     try:
-        zip_buf = generate_monthly_zip_bundle(selected_month)
-        filename = f"Petty_Cash_Bundle_{selected_month.replace('-', '_')}.zip"
+        report_data = get_monthly_report_data(selected_month, start_date=start_date, end_date=end_date)
+        zip_buf = generate_monthly_zip_bundle(selected_month, start_date=start_date, end_date=end_date)
+        slug = report_data.get("period_slug") or report_data["month"].replace("-", "_")
+        filename = f"Petty_Cash_Bundle_{slug}.zip"
         record_audit_event(
             actor_user_id=admin["id"],
             action="MONTHLY_ZIP_BUNDLE_EXPORTED",
             entity_type="monthly_report",
-            entity_id=selected_month,
+            entity_id=report_data["month"],
         )
         return StreamingResponse(
             zip_buf,

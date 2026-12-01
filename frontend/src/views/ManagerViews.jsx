@@ -54,6 +54,15 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
 
   // Reports (view-only) state
   const [reportMonth, setReportMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [reportRangeMode, setReportRangeMode] = useState('month'); // 'month' | 'range'
+  const [reportStartAt, setReportStartAt] = useState(() => {
+    const now = new Date();
+    return `${now.toISOString().slice(0, 7)}-01T00:00`;
+  });
+  const [reportEndAt, setReportEndAt] = useState(() => {
+    const now = new Date();
+    return `${now.toISOString().slice(0, 10)}T23:59`;
+  });
   const [monthlyReport, setMonthlyReport] = useState(null);
   const [reportPage, setReportPage] = useState(1);
   const [reportPageSize, setReportPageSize] = useState(10);
@@ -100,8 +109,16 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
         );
       }
       if (currentView === 'manager_reports') {
+        const useRange = reportRangeMode === 'range' && reportStartAt && reportEndAt;
         promises.push(
-          api.getMonthlyReport(reportMonth).then((d) => setMonthlyReport(d)).catch(() => null)
+          api
+            .getMonthlyReport(
+              useRange ? null : reportMonth,
+              useRange ? reportStartAt : null,
+              useRange ? reportEndAt : null
+            )
+            .then((d) => setMonthlyReport(d))
+            .catch(() => null)
         );
       }
       await Promise.all(promises);
@@ -115,7 +132,7 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
 
   useEffect(() => {
     loadData();
-  }, [currentView, reportMonth]);
+  }, [currentView, reportMonth, reportRangeMode, reportStartAt, reportEndAt]);
 
   const assignedFinance = financeAssignments.find(
     (fa) => fa.manager_id === user?.id && fa.status === 'APPROVED'
@@ -947,22 +964,84 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
               <p className="text-xs text-slate-400 mt-0.5">Inspect posted monthly ledger reports and download Excel/ZIP bundles.</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="month"
-                value={reportMonth}
-                onChange={(e) => { setReportMonth(e.target.value); setReportPage(1); }}
-                className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded text-xs text-slate-100"
-              />
+              <div className="inline-flex rounded border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => { setReportRangeMode('month'); setReportPage(1); }}
+                  className={`px-2 py-1 rounded cursor-pointer font-medium ${
+                    reportRangeMode === 'month' ? 'bg-emerald-600 text-slate-950 font-bold' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  By Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setReportRangeMode('range'); setReportPage(1); }}
+                  className={`px-2 py-1 rounded cursor-pointer font-medium ${
+                    reportRangeMode === 'range' ? 'bg-emerald-600 text-slate-950 font-bold' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Custom Range
+                </button>
+              </div>
+              {reportRangeMode === 'month' ? (
+                <input
+                  type="month"
+                  value={reportMonth}
+                  onChange={(e) => { setReportMonth(e.target.value); setReportPage(1); }}
+                  className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded text-xs text-slate-100"
+                />
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="datetime-local"
+                    value={reportStartAt}
+                    onChange={(e) => { setReportStartAt(e.target.value); setReportPage(1); }}
+                    className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-xs text-slate-100"
+                    title="From timestamp"
+                  />
+                  <span className="text-xs text-slate-500">to</span>
+                  <input
+                    type="datetime-local"
+                    value={reportEndAt}
+                    onChange={(e) => { setReportEndAt(e.target.value); setReportPage(1); }}
+                    className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-xs text-slate-100"
+                    title="To timestamp"
+                  />
+                </div>
+              )}
               <button
                 type="button"
-                onClick={() => api.downloadFile(api.getMonthlyExcelUrl(reportMonth), `Petty_Cash_Report_${reportMonth}.xlsx`).catch((e) => addToast({ type: 'error', message: e.message }))}
+                onClick={() => {
+                  const useRange = reportRangeMode === 'range' && reportStartAt && reportEndAt;
+                  const label = useRange ? `${reportStartAt.slice(0, 10)}_to_${reportEndAt.slice(0, 10)}` : reportMonth;
+                  api.downloadFile(
+                    api.getMonthlyExcelUrl(
+                      useRange ? null : reportMonth,
+                      useRange ? reportStartAt : null,
+                      useRange ? reportEndAt : null
+                    ),
+                    `Petty_Cash_Report_${label}.xlsx`
+                  ).catch((e) => addToast({ type: 'error', message: e.message }));
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-400 text-xs font-semibold border border-slate-700 cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
               </button>
               <button
                 type="button"
-                onClick={() => api.downloadFile(api.getMonthlyZipUrl(reportMonth), `Petty_Cash_Bundle_${reportMonth}.zip`).catch((e) => addToast({ type: 'error', message: e.message }))}
+                onClick={() => {
+                  const useRange = reportRangeMode === 'range' && reportStartAt && reportEndAt;
+                  const label = useRange ? `${reportStartAt.slice(0, 10)}_to_${reportEndAt.slice(0, 10)}` : reportMonth;
+                  api.downloadFile(
+                    api.getMonthlyZipUrl(
+                      useRange ? null : reportMonth,
+                      useRange ? reportStartAt : null,
+                      useRange ? reportEndAt : null
+                    ),
+                    `Petty_Cash_Bundle_${label}.zip`
+                  ).catch((e) => addToast({ type: 'error', message: e.message }));
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 text-xs font-bold cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" /> ZIP Bundle

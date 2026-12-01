@@ -284,23 +284,43 @@ export const api = {
   reopenFinancialPeriod: (id) => request(`/financial-periods/${id}/reopen`, { method: 'POST' }),
 
   // ── Reports
-  getMonthlyReport: (month) =>
-    request(`/reports/monthly${month ? `?month=${month}` : ''}`),
-  getMonthlyExcelUrl: (month) => {
+  getMonthlyReport: (month, startDate = null, endDate = null) => {
     const params = new URLSearchParams();
-    if (month) params.append('month', month);
+    if (startDate && endDate) {
+      params.append('start_date', startDate);
+      params.append('end_date', endDate);
+    } else if (month) {
+      params.append('month', month);
+    }
+    const qs = params.toString();
+    return request(`/reports/monthly${qs ? `?${qs}` : ''}`);
+  },
+  getMonthlyExcelUrl: (month, startDate = null, endDate = null) => {
+    const params = new URLSearchParams();
+    if (startDate && endDate) {
+      params.append('start_date', startDate);
+      params.append('end_date', endDate);
+    } else if (month) {
+      params.append('month', month);
+    }
     const qs = params.toString();
     return `${API_BASE}/reports/monthly/excel${qs ? `?${qs}` : ''}`;
   },
-  getMonthlyZipUrl: (month) => {
+  getMonthlyZipUrl: (month, startDate = null, endDate = null) => {
     const params = new URLSearchParams();
-    if (month) params.append('month', month);
+    if (startDate && endDate) {
+      params.append('start_date', startDate);
+      params.append('end_date', endDate);
+    } else if (month) {
+      params.append('month', month);
+    }
     const qs = params.toString();
     return `${API_BASE}/reports/monthly/zip${qs ? `?${qs}` : ''}`;
   },
   downloadFile: async (url, fallbackFilename) => {
     const token = api.getAuthToken();
     const res = await fetch(url, {
+      credentials: 'include',
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) {
