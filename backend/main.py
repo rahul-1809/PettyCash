@@ -119,6 +119,17 @@ try:
         delete_report_entry,
         sync_session_to_reports,
     )
+    from backend.credit_card_service import (
+        list_credit_cards,
+        create_credit_card,
+        delete_credit_card,
+        get_credit_card_workspace,
+        update_credit_card_settings,
+        create_credit_card_entry,
+        update_credit_card_entry,
+        delete_credit_card_entry,
+        import_credit_card_excel,
+    )
     from backend.observability import (
         CorrelationIdMiddleware,
         RateLimitMiddleware,
@@ -238,6 +249,17 @@ except ImportError:
         update_report_entry,
         delete_report_entry,
         sync_session_to_reports,
+    )
+    from credit_card_service import (
+        list_credit_cards,
+        create_credit_card,
+        delete_credit_card,
+        get_credit_card_workspace,
+        update_credit_card_settings,
+        create_credit_card_entry,
+        update_credit_card_entry,
+        delete_credit_card_entry,
+        import_credit_card_excel,
     )
     from observability import (
         CorrelationIdMiddleware,
@@ -429,6 +451,32 @@ class DrilldownExportRequest(BaseModel):
     project: str
     type: str  # 'receipt' | 'payment'
     transactions: List[TransactionItem]
+
+
+class CreditCardCreateRequest(BaseModel):
+    name: str
+
+
+class CreditCardSettingsRequest(BaseModel):
+    opening_balance: float = 0.0
+    start_date: str = ""
+    end_date: str = ""
+
+
+class CreditCardEntryRequest(BaseModel):
+    card_id: Optional[str] = None
+    card: Optional[str] = ""
+    date: str
+    ledger: str = "Credit Card"
+    memo: str = ""
+    receipt: float = 0.0
+    payment: float = 0.0
+    approved_by: str = ""
+    requested_by: str = ""
+    category: str = ""
+    project: str = ""
+    notes: str = ""
+    attachment: Optional[Dict[str, Any]] = None
 
 
 class BootstrapAdminRequest(BaseModel):
@@ -2524,6 +2572,173 @@ def export_state_zip(
     except Exception as e:
         logger.error("Export ZIP error: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Export ZIP error.")
+
+
+# ─── Credit Card Utility ──────────────────────────────────────────────────────
+
+
+@app.get("/api/credit-cards", tags=["Credit Card Utility"], summary="List credit cards")
+def api_list_credit_cards(user: dict = Depends(require_roles("Finance", "Director"))):
+    return list_credit_cards()
+
+
+@app.post("/api/credit-cards", tags=["Credit Card Utility"], summary="Add a credit card")
+def api_create_credit_card(
+    req: CreditCardCreateRequest,
+    user: dict = Depends(require_roles("Finance")),
+):
+    try:
+        return create_credit_card(req.name, user["id"])
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@app.delete("/api/credit-cards/{card_id}", tags=["Credit Card Utility"], summary="Delete a credit card")
+def api_delete_credit_card(
+    card_id: str,
+    user: dict = Depends(require_roles("Finance")),
+):
+    if not delete_credit_card(card_id):
+        raise HTTPException(status_code=404, detail="Credit card not found.")
+    return {"deleted": True}
+
+
+@app.get("/api/credit-card-entries", tags=["Credit Card Utility"], summary="Get credit card workspace")
+def api_get_credit_card_workspace(
+    card_id: Optional[str] = None,
+    user: dict = Depends(require_roles("Finance", "Director")),
+):
+    return get_credit_card_workspace(card_id=card_id)
+
+
+@app.put("/api/credit-card-entries/settings", tags=["Credit Card Utility"], summary="Update credit card opening balance and date range")
+def api_update_credit_card_settings(
+    req: CreditCardSettingsRequest,
+    user: dict = Depends(require_roles("Finance")),
+):
+    return update_credit_card_settings(req.opening_balance, req.start_date, req.end_date, user["id"])
+
+
+@app.post("/api/credit-card-entries", tags=["Credit Card Utility"], summary="Add credit card entry")
+def api_create_credit_card_entry(
+    req: CreditCardEntryRequest,
+    user: dict = Depends(require_roles("Finance")),
+):
+    try:
+        return create_credit_card_entry(req.model_dump(), user["id"])
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@app.put("/api/credit-card-entries/{entry_id}", tags=["Credit Card Utility"], summary="Update credit card entry")
+def api_update_credit_card_entry(
+    entry_id: str,
+    req: CreditCardEntryRequest,
+    user: dict = Depends(require_roles("Finance")),
+):
+    updated = update_credit_card_entry(entry_id, req.model_dump())
+    if not updated:
+        raise HTTPException(status_code=404, detail="Credit card entry not found.")
+    return updated
+
+
+@app.delete("/api/credit-card-entries/{entry_id}", tags=["Credit Card Utility"], summary="Delete credit card entry")
+def api_delete_credit_card_entry(
+    entry_id: str,
+    user: dict = Depends(require_roles("Finance")),
+):
+    if not delete_credit_card_entry(entry_id):
+        raise HTTPException(status_code=404, detail="Credit card entry not found.")
+    return {"deleted": True}
+
+
+@app.post("/api/credit-card-entries/upload", tags=["Credit Card Utility"], summary="Upload Excel sheet into Credit Card Utility")
+async def api_upload_credit_card_excel(
+    file: UploadFile = File(...),
+    card_id: Optional[str] = None,
+    user: dict = Depends(require_roles("Finance")),
+):
+    if not file.filename.endswith((".xlsx", ".xls", ".xlsm")):
+        raise HTTPException(status_code=400, detail="Only Excel files (.xlsx, .xls) are supported.")
+    try:
+        content = await file.read()
+        result = import_credit_card_excel(content, card_id=card_id, actor_id=user["id"])
+        return result
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        logger.error("Failed to import credit card Excel file: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to process uploaded Excel file.")
+
+
+@app.post("/api/credit-card-entries/recalculate", tags=["Credit Card Utility"], summary="Recalculate credit card summary")
+def api_recalculate_credit_card(
+    req: RecalculateRequest,
+    user: dict = Depends(require_roles("Finance", "Director")),
+):
+    tx_dicts = [tx.model_dump() for tx in req.transactions]
+    return recalculate_summary(
+        opening_balance=req.opening_balance,
+        start_date=req.start_date,
+        end_date=req.end_date,
+        transactions=tx_dicts,
+    )
+
+
+@app.post("/api/credit-card-entries/export", tags=["Credit Card Utility"], summary="Export credit card Excel")
+def api_export_credit_card_excel(
+    req: RecalculateRequest,
+    user: dict = Depends(require_roles("Finance", "Director")),
+):
+    tx_dicts = [tx.model_dump() for tx in req.transactions]
+    excel_buffer = generate_styled_excel(
+        opening_balance=req.opening_balance,
+        start_date=req.start_date,
+        end_date=req.end_date,
+        transactions=tx_dicts,
+    )
+    filename = f"Credit_Card_{req.start_date or 'All'}_to_{req.end_date or 'Current'}.xlsx".replace(" ", "_").replace("/", "-")
+    return StreamingResponse(
+        excel_buffer,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/api/credit-card-entries/export-zip", tags=["Credit Card Utility"], summary="Export credit card ZIP bundle")
+def api_export_credit_card_zip(
+    req: SaveSessionRequest,
+    user: dict = Depends(require_roles("Finance", "Director")),
+):
+    tx_dicts = [tx.model_dump() for tx in req.transactions]
+    zip_buf = generate_session_zip_bundle(
+        opening_balance=req.opening_balance,
+        start_date=req.start_date,
+        end_date=req.end_date,
+        transactions=tx_dicts,
+        session_name=req.name or "Credit_Card_Ledger",
+    )
+    clean_name = re.sub(r"[^A-Za-z0-9._-]", "_", req.name or "Credit_Card_Ledger").strip("_")
+    return StreamingResponse(
+        zip_buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{clean_name}_Bundle.zip"'},
+    )
+
+
+@app.post("/api/credit-card-entries/export-drilldown", tags=["Credit Card Utility"], summary="Export credit card drilldown Excel")
+def api_export_credit_card_drilldown(
+    req: DrilldownExportRequest,
+    user: dict = Depends(require_roles("Finance", "Director")),
+):
+    tx_dicts = [tx.model_dump() for tx in req.transactions]
+    excel_buf = generate_drilldown_excel(req.project, req.type, tx_dicts)
+    filename = f"CreditCard_{req.project}_{req.type}.xlsx".replace(" ", "_").replace("/", "-")
+    return StreamingResponse(
+        excel_buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 # ─── Serve Frontend ───────────────────────────────────────────────────────────

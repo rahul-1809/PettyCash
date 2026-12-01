@@ -10,6 +10,7 @@ import AdminViews from './views/AdminViews';
 import ManagerViews from './views/ManagerViews';
 import EmployeeViews from './views/EmployeeViews';
 import SpreadsheetTool from './components/SpreadsheetTool';
+import CreditCardTool from './components/CreditCardTool';
 import { LogoIcon } from './components/Logo';
 
 export default function App() {
@@ -237,8 +238,10 @@ export default function App() {
             if (viewId === 'admin_postings') setBadges((b) => ({ ...b, pendingPostings: 0 }));
             if (viewId === 'notifications') setBadges((b) => ({ ...b, unreadNotifications: 0 }));
 
-            // Guard: Restrict spreadsheet utility to Finance only
+            // Guard: Restrict spreadsheet utility to Finance only, credit card utility to Finance & Director
             if (viewId === 'spreadsheet_tool' && user.role !== 'Finance') {
+              setCurrentView(getDefaultView(user.role));
+            } else if (viewId === 'credit_card_tool' && user.role !== 'Finance' && user.role !== 'Director') {
               setCurrentView(getDefaultView(user.role));
             } else {
               setCurrentView(viewId);
@@ -291,11 +294,22 @@ export default function App() {
                 </div>
               )}
 
+            {/* Credit Card Utility (Finance full access, Director view-only) */}
+            {currentView === 'credit_card_tool' &&
+              (user.role === 'Finance' || user.role === 'Director') && (
+                <div className="space-y-4">
+                  <div className="bg-slate-900 border border-slate-800 rounded-lg p-2 overflow-hidden">
+                    <CreditCardTool readOnly={user.role !== 'Finance'} />
+                  </div>
+                </div>
+              )}
+
             {/* Director & Finance Views */}
             {(user.role === 'Director' || user.role === 'Admin' || user.role === 'Finance') &&
               currentView !== 'profile' &&
               currentView !== 'notifications' &&
-              currentView !== 'spreadsheet_tool' && (
+              currentView !== 'spreadsheet_tool' &&
+              currentView !== 'credit_card_tool' && (
                 <AdminViews
                   currentView={currentView}
                   onNavigate={setCurrentView}

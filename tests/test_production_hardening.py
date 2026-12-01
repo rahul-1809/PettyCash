@@ -533,3 +533,109 @@ class ProductionHardeningTests(unittest.TestCase):
         )
         self.assertEqual(self.client.get("/api/projects").status_code, 200)
         self.assertEqual(self.client.get("/api/ledgers").status_code, 200)
+
+    def test_credit_card_utility_crud_filtering_and_rbac(self):
+        from backend.auth_service import hash_password
+
+        with database.get_connection() as conn:
+            fin_role = conn.execute("SELECT id FROM roles WHERE name='Finance'").fetchone()
+            mgr_role = conn.execute("SELECT id FROM roles WHERE name='Manager'").fetchone()
+            conn.execute(
+                "INSERT INTO users (id, username, email, password_hash, role_id, is_active, created_at, updated_at) "
+                "VALUES ('cc-fin', 'CC Fin', 'ccfin@example.com', ?, ?, 1, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')",
+                (hash_password("FinanceStrongPassword123!"), fin_role["id"]),
+            )
+            conn.execute(
+                "INSERT INTO users (id, username, email, password_hash, role_id, is_active, created_at, updated_at) "
+                "VALUES ('cc-mgr', 'CC Mgr', 'ccmgr@example.com', ?, ?, 1, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')",
+                (hash_password("ManagerStrongPassword123!"), mgr_role["id"]),
+            )
+            conn.commit()
+
+        # Finance logs in
+        login_res = self.client.post(
+            "/api/auth/login",
+            json={"email": "ccfin@example.com", "password": "FinanceStrongPassword123!"},
+        )
+        self.assertEqual(login_res.status_code, 200)
+
+        # Create two credit cards
+        c1 = self.client.post("/api/credit-cards", json={"name": "HDFC Corporate"})
+        self.assertEqual(c1.status_code, 200)
+        c1_id = c1.json()["id"]
+        c2 = self.client.post("/api/credit-cards", json={"name": "ICICI Platinum"})
+        self.assertEqual(c2.status_code, 200)
+        c2_id = c2.json()["id"]
+
+        # Duplicate name rejected
+        dup = self.client.post("/api/credit-cards", json={"name": "hdfc corporate"})
+        self.assertEqual(dup.status_code, 400)
+
+        # Add entries for both cards
+        e1 = self.client.post(
+            "/api/credit-card-entries",
+            json={
+                "card_id": c1_id,
+                "date": "2026-12-01",
+                "ledger": "Credit Card",
+                "memo": "AWS Hosting",
+                "receipt": 0,
+                "payment": 2500,
+                "approved_by": "Director",
+                "requested_by": "Rahul",
+                "category": "Cloud",
+                "project": "Infra",
+                "notes": "Monthly bill",
+            },
+        )
+        self.assertEqual(e1.status_code, 200)
+        e1_id = e1.json()["id"]
+
+        e2 = self.client.post(
+            "/api/credit-card-entries",
+            json={
+                "card_id": c2_id,
+                "date": "2026-12-02",
+                "ledger": "Credit Card",
+                "memo": "Flight Booking",
+                "receipt": 0,
+                "payment": 4000,
+                "approved_by": "Director",
+                "requested_by": "Bhaskar",
+                "category": "Travel",
+                "project": "SiteVisit",
+            },
+        )
+        self.assertEqual(e2.status_code, 200)
+
+        # Filter by HDFC Corporate -> only 1 entry, total_payments == 2500
+        ws_hdfc = self.client.get(f"/api/credit-card-entries?card_id={c1_id}")
+        self.assertEqual(ws_hdfc.status_code, 200)
+        self.assertEqual(len(ws_hdfc.json()["transactions"]), 1)
+        self.assertEqual(ws_hdfc.json()["transactions"][0]["card"], "HDFC Corporate")
+        self.assertEqual(ws_hdfc.json()["summary"]["total_payments"], 2500.0)
+
+        # Director has view-only access (200 on GET, 403 on mutations)
+        self.client.post(
+            "/api/auth/login",
+            json={"email": "director@example.com", "password": "DirectorStrongPassword123!"},
+        )
+        self.assertEqual(self.client.get("/api/credit-cards").status_code, 200)
+        self.assertEqual(self.client.get("/api/credit-card-entries").status_code, 200)
+        self.assertEqual(self.client.post("/api/credit-cards", json={"name": "Axis"}).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                "/api/credit-card-entries",
+                json={"card_id": c1_id, "date": "2026-12-03", "memo": "Blocked", "payment": 100},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(self.client.delete(f"/api/credit-card-entries/{e1_id}").status_code, 403)
+
+        # Manager is blocked from Credit Card Utility
+        mgr_login = self.client.post(
+            "/api/auth/login",
+            json={"email": "ccmgr@example.com", "password": "ManagerStrongPassword123!"},
+        )
+        self.assertEqual(mgr_login.status_code, 200)
+        self.assertEqual(self.client.get("/api/credit-card-entries").status_code, 403)

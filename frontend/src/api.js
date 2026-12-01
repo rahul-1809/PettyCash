@@ -432,4 +432,28 @@ export const api = {
   exportFullExcel: (data) => request('/export', { method: 'POST', body: data }),
   exportSpreadsheetZip: (data) => request('/export-zip', { method: 'POST', body: data }),
   getSessionZipUrl: (id) => `${API_BASE}/sessions/${id}/zip`,
+
+  // ── Credit Card Utility
+  listCreditCards: () => request('/credit-cards'),
+  createCreditCard: (name) => request('/credit-cards', { method: 'POST', body: { name } }),
+  deleteCreditCard: (id) => request(`/credit-cards/${id}`, { method: 'DELETE' }),
+  getCreditCardWorkspace: (cardId) =>
+    request(`/credit-card-entries${cardId && cardId !== 'ALL' ? `?card_id=${encodeURIComponent(cardId)}` : ''}`, { noCache: true }),
+  updateCreditCardSettings: (data) =>
+    request('/credit-card-entries/settings', { method: 'PUT', body: data }),
+  createCreditCardEntry: (data) =>
+    request('/credit-card-entries', { method: 'POST', body: data }),
+  updateCreditCardEntry: (id, data) =>
+    request(`/credit-card-entries/${id}`, { method: 'PUT', body: data }),
+  deleteCreditCardEntry: (id) =>
+    request(`/credit-card-entries/${id}`, { method: 'DELETE' }),
+  uploadCreditCardExcel: (file, cardId) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const qs = cardId && cardId !== 'ALL' ? `?card_id=${encodeURIComponent(cardId)}` : '';
+    return request(`/credit-card-entries/upload${qs}`, { method: 'POST', body: formData });
+  },
+  exportCreditCardExcel: (data) => request('/credit-card-entries/export', { method: 'POST', body: data }),
+  exportCreditCardZip: (data) => request('/credit-card-entries/export-zip', { method: 'POST', body: data }),
+  exportCreditCardDrilldown: (data) => request('/credit-card-entries/export-drilldown', { method: 'POST', body: data }),
 };
