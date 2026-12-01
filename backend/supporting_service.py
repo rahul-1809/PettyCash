@@ -2,10 +2,12 @@
 
 import base64
 import hashlib
+import hmac
 import logging
 import os
 import re
 import secrets
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -53,6 +55,43 @@ def _r2_config() -> dict:
 def _r2_enabled() -> bool:
     cfg = _r2_config()
     return all(cfg.values())
+
+
+def _get_signing_secret() -> bytes:
+    raw = (
+        os.getenv("APP_SIGNING_SECRET")
+        or os.getenv("DATABASE_URL")
+        or database.DB_PATH
+        or "pettycash-local-dev-secret"
+    )
+    return hashlib.sha256(f"pettycash-file-sig:{raw}".encode("utf-8")).digest()
+
+
+def create_signed_file_params(file_id: str, ttl_seconds: int = 30 * 24 * 3600) -> str:
+    """Create URL query params (exp & sig) for authenticated report hyperlinks."""
+    exp = int(time.time()) + ttl_seconds
+    payload = f"{file_id}:{exp}".encode("utf-8")
+    sig = hmac.new(_get_signing_secret(), payload, hashlib.sha256).hexdigest()
+    return f"exp={exp}&sig={sig}"
+
+
+def verify_signed_file_params(
+    file_id: str,
+    exp: Optional[int],
+    sig: Optional[str],
+) -> bool:
+    """Verify an HMAC-signed file download token and its expiry."""
+    if not exp or not sig:
+        return False
+    try:
+        exp_int = int(exp)
+    except (TypeError, ValueError):
+        return False
+    if int(time.time()) > exp_int:
+        return False
+    payload = f"{file_id}:{exp_int}".encode("utf-8")
+    expected = hmac.new(_get_signing_secret(), payload, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, str(sig))
 
 
 def _get_r2_client():
@@ -322,6 +361,7 @@ def get_supporting_file(
     file_id: str,
     requester_id: Optional[str] = None,
     role: Optional[str] = None,
+    signed_valid: bool = False,
 ) -> tuple[dict, Path]:
     marker = database._placeholder()
     with database.get_connection() as connection:
@@ -339,21 +379,23 @@ def get_supporting_file(
     row = dict(row)
 
     # Access control:
-    # 1. Privileged roles (Admin, Director, Finance) can access any file.
-    # 2. Requester can access their own file.
-    # 3. Authenticated Managers can access files for approved/posted requests.
-    if not requester_id:
-        raise PermissionError("Authentication is required to access supporting files.")
+    # 1. Valid HMAC-signed report hyperlink (for Excel exports).
+    # 2. Privileged roles (Admin, Director, Finance) can access any file.
+    # 3. Requester can access their own file.
+    # 4. Authenticated Managers can access files for approved/posted requests.
+    if not signed_valid:
+        if not requester_id:
+            raise PermissionError("Authentication is required to access supporting files.")
 
-    is_privileged = role in ("Admin", "Director", "Finance")
-    is_owner = (row["requester_id"] == requester_id)
-    is_manager_approved = (
-        role == "Manager"
-        and row["request_status"] in ("POSTED", "APPROVED", "SUPPORTING_UPLOADED")
-    )
+        is_privileged = role in ("Admin", "Director", "Finance")
+        is_owner = (row["requester_id"] == requester_id)
+        is_manager_approved = (
+            role == "Manager"
+            and row["request_status"] in ("POSTED", "APPROVED", "SUPPORTING_UPLOADED")
+        )
 
-    if not is_privileged and not is_owner and not is_manager_approved:
-        raise PermissionError("You cannot access this supporting file.")
+        if not is_privileged and not is_owner and not is_manager_approved:
+            raise PermissionError("You cannot access this supporting file.")
 
     path = storage_root() / row["storage_key"]
     if not path.is_file():
@@ -372,7 +414,7 @@ def get_supporting_file(
         after={
             "filename": row["original_filename"],
             "request_id": row["request_id"],
-            "source": "DIRECT_DOWNLOAD" if requester_id else "REPORT_AUDIT_LINK",
+            "source": "REPORT_SIGNED_LINK" if signed_valid and not requester_id else "DIRECT_DOWNLOAD",
         },
         correlation_id=file_id,
     )

@@ -79,6 +79,7 @@ try:
         get_supporting_file,
         list_supporting_files,
         upload_supporting_file,
+        verify_signed_file_params,
     )
     from backend.receipt_service import create_company_receipt, list_company_receipts
     from backend.domain_repository import (
@@ -194,6 +195,7 @@ except ImportError:
         get_supporting_file,
         list_supporting_files,
         upload_supporting_file,
+        verify_signed_file_params,
     )
     from receipt_service import create_company_receipt, list_company_receipts
     from domain_repository import (
@@ -1370,12 +1372,17 @@ def api_submit_for_posting(
 @app.get("/api/supporting-files/{file_id}/download", tags=["Supporting Files"], summary="Download supporting receipt file")
 def download_supporting_file(
     file_id: str,
-    user: dict = Depends(current_user),
+    exp: Optional[int] = None,
+    sig: Optional[str] = None,
+    user: Optional[dict] = Depends(optional_current_user),
 ):
-    user_id = user["id"]
-    role = user["role"]
+    signed_valid = verify_signed_file_params(file_id, exp, sig)
+    if not signed_valid and not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
+    user_id = user["id"] if user else None
+    role = user["role"] if user else None
     try:
-        metadata, path = get_supporting_file(file_id, user_id, role)
+        metadata, path = get_supporting_file(file_id, user_id, role, signed_valid=signed_valid)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:

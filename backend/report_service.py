@@ -18,10 +18,10 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 
 try:
     from backend import database
-    from backend.supporting_service import storage_root
+    from backend.supporting_service import storage_root, create_signed_file_params
 except ImportError:
     import database
-    from supporting_service import storage_root
+    from supporting_service import storage_root, create_signed_file_params
 
 
 # Standard styling matching financial reporting guidelines
@@ -709,7 +709,8 @@ def generate_monthly_excel(
             sup_cell.font = FONT_LINK
         elif sup_files and web_base_url:
             first_file = sup_files[0]
-            download_url = f"{web_base_url.rstrip('/')}/api/supporting-files/{first_file['id']}/download"
+            signed_qs = create_signed_file_params(first_file["id"])
+            download_url = f"{web_base_url.rstrip('/')}/api/supporting-files/{first_file['id']}/download?{signed_qs}"
             sup_cell.value = f'=HYPERLINK("{download_url}", "{first_file["original_filename"]}")'
             sup_cell.hyperlink = download_url
             sup_cell.font = FONT_LINK
@@ -1052,7 +1053,8 @@ def generate_monthly_excel(
                 link_cell.hyperlink = f"{relative_supporting_prefix}/{safe_archive_name}"
                 link_cell.font = FONT_LINK
             elif web_base_url:
-                download_url = f"{web_base_url.rstrip('/')}/api/supporting-files/{f['id']}/download"
+                signed_qs = create_signed_file_params(f["id"])
+                download_url = f"{web_base_url.rstrip('/')}/api/supporting-files/{f['id']}/download?{signed_qs}"
                 link_cell.value = f'=HYPERLINK("{download_url}", "{f["original_filename"]}")'
                 link_cell.hyperlink = download_url
                 link_cell.font = FONT_LINK

@@ -275,3 +275,60 @@ class ProductionHardeningTests(unittest.TestCase):
         self.assertEqual(report["total_payments"], 0.0)
         self.assertEqual(report["closing_balance"], 10000.0)
         self.assertEqual(report["posted_count"], 0)
+
+    def test_signed_supporting_file_download_for_excel_links(self):
+        from backend import supporting_service
+
+        with database.get_connection() as conn:
+            emp_id = "emp-sig-test"
+            role_row = conn.execute("SELECT id FROM roles WHERE name='Employee'").fetchone()
+            mgr_row = conn.execute("SELECT id FROM users WHERE email='director@example.com'").fetchone()
+            conn.execute(
+                "INSERT INTO users (id, username, email, role_id, is_active, created_at, updated_at) "
+                "VALUES (?, 'Sig Emp', 'sigemp@example.com', ?, 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+                (emp_id, role_row["id"]),
+            )
+            conn.execute(
+                "INSERT INTO projects (id, name, is_active, created_at, updated_at) "
+                "VALUES ('proj-sig', 'Sig Project', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')"
+            )
+            conn.execute(
+                "INSERT INTO ledgers (id, name, is_active, created_at, updated_at) "
+                "VALUES ('ledg-sig', 'Sig Ledger', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')"
+            )
+            conn.execute(
+                "INSERT INTO categories (id, name, is_active, created_at, updated_at) "
+                "VALUES ('cat-sig', 'Sig Category', 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')"
+            )
+            conn.execute(
+                "INSERT INTO petty_cash_requests "
+                "(id, requester_id, approving_manager_id, amount, purpose, project_id, ledger_id, category_id, request_date, status, created_at, updated_at) "
+                "VALUES ('req-sig-1', ?, ?, 50.00, 'Sig Test', 'proj-sig', 'ledg-sig', 'cat-sig', '2026-12-01', 'POSTED', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+                (emp_id, mgr_row["id"]),
+            )
+            conn.commit()
+
+        pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF"
+        with patch.dict(os.environ, {"SUPPORTING_FILES_DIR": os.path.join(self.tmp_dir.name, "sig_files")}):
+            uploaded = supporting_service.upload_supporting_file(
+                request_id="req-sig-1",
+                uploader_id=emp_id,
+                filename="voucher.pdf",
+                content_type="application/pdf",
+                content=pdf_bytes,
+            )
+            file_id = uploaded["id"]
+            qs = supporting_service.create_signed_file_params(file_id)
+
+            # Unsigned unauthenticated request -> 401
+            unauth_res = self.client.get(f"/api/supporting-files/{file_id}/download")
+            self.assertEqual(unauth_res.status_code, 401)
+
+            # Tampered signature -> 401
+            bad_sig_res = self.client.get(f"/api/supporting-files/{file_id}/download?exp=9999999999&sig=bad")
+            self.assertEqual(bad_sig_res.status_code, 401)
+
+            # Valid signed URL -> 200
+            ok_res = self.client.get(f"/api/supporting-files/{file_id}/download?{qs}")
+            self.assertEqual(ok_res.status_code, 200)
+            self.assertEqual(ok_res.content, pdf_bytes)
