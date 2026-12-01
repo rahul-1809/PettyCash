@@ -238,3 +238,40 @@ class ProductionHardeningTests(unittest.TestCase):
             params={"start_date": "2026-11-15", "end_date": "2026-11-10"},
         )
         self.assertEqual(bad_res.status_code, 400)
+
+    def test_reversed_company_receipt_not_counted_as_payment_in_reports(self):
+        from backend.receipt_service import create_company_receipt
+        from backend.financial_control_service import reverse_company_receipt
+        from backend.report_service import get_monthly_report_data
+
+        with database.get_connection() as conn:
+            fin_role = conn.execute("SELECT id FROM roles WHERE name='Finance'").fetchone()
+            fin_id = "fin-rev-test"
+            conn.execute(
+                "INSERT INTO users (id, username, email, role_id, is_active, created_at, updated_at) "
+                "VALUES (?, 'Fin Rev', 'finrev@example.com', ?, 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+                (fin_id, fin_role["id"]),
+            )
+            conn.execute("UPDATE cash_accounts SET opening_balance = 10000.00 WHERE id = 'system-main-cash'")
+            conn.execute("UPDATE cash_account_balances SET current_balance = 10000.00 WHERE cash_account_id = 'system-main-cash'")
+            conn.commit()
+
+        rcpt = create_company_receipt(
+            admin_id=fin_id,
+            amount="1000.00",
+            receipt_date="2026-12-01",
+            description="Petty Cash",
+        )
+        reverse_company_receipt(
+            receipt_id=rcpt["id"],
+            admin_id=fin_id,
+            reason="Demo Reverse",
+            effective_date="2026-12-01",
+        )
+
+        report = get_monthly_report_data("2026-12")
+        self.assertEqual(report["opening_balance"], 10000.0)
+        self.assertEqual(report["total_receipts"], 0.0)
+        self.assertEqual(report["total_payments"], 0.0)
+        self.assertEqual(report["closing_balance"], 10000.0)
+        self.assertEqual(report["posted_count"], 0)

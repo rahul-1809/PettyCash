@@ -236,6 +236,7 @@ def get_monthly_report_data(
                 COALESCE(SUM(CASE WHEN direction='OUTFLOW' AND effective_date < {marker} THEN amount ELSE 0 END), 0) AS prior_adj_out
             FROM ledger_adjustments
             WHERE cash_account_id={marker}
+              AND adjustment_type != 'REVERSAL'
             """,
             (start_date, start_date, cash_account_id),
         ).fetchone()
@@ -319,6 +320,7 @@ def get_monthly_report_data(
             FROM ledger_adjustments a
             LEFT JOIN users u ON u.id = a.created_by
             WHERE a.cash_account_id = {marker}
+              AND a.adjustment_type != 'REVERSAL'
               AND a.effective_date >= {marker}
               AND a.effective_date <= {marker}
             ORDER BY a.effective_date ASC, a.created_at ASC
