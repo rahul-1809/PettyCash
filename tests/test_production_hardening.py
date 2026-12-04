@@ -421,8 +421,8 @@ class ProductionHardeningTests(unittest.TestCase):
                 "start_date": "2026-11-01",
                 "end_date": "2026-12-31",
                 "transactions": [
-                    {"date": "2026-12-05", "ledger": "Travel", "memo": "Flight", "receipt": 0, "payment": 1500, "category": "Travel", "project": "ProjA"},
-                    {"date": "2026-11-10", "ledger": "Cash", "memo": "Topup", "receipt": 300, "payment": 0, "category": "Cash replenishment", "project": "HQ"},
+                    {"date": "2026-12-05", "ledger": "Travel", "memo": "Flight", "receipt": 0, "payment": 1500, "category": "Travel", "project": "ProjA", "approved": "Rajesh Sir", "requested_by": "Abhilash"},
+                    {"date": "2026-11-10", "ledger": "Cash", "memo": "Topup", "receipt": 300, "payment": 0, "category": "Cash replenishment", "project": "HQ", "approved": "Rahul", "requested_by": "RTeam"},
                 ],
             },
         )
@@ -449,6 +449,8 @@ class ProductionHardeningTests(unittest.TestCase):
         self.assertEqual(dec_report["opening_balance"], 1300.0)
         self.assertEqual(dec_report["total_payments"], 1500.0)
         self.assertEqual(dec_report["closing_balance"], -200.0)
+        self.assertEqual(dec_report["posted_entries"][0]["approved_by"], "Rajesh Sir")
+        self.assertEqual(dec_report["posted_entries"][0]["requested_by"], "Abhilash")
 
         entry_id = dec_report["posted_entries"][0]["id"]
         edit_res = self.client.put(
@@ -461,9 +463,14 @@ class ProductionHardeningTests(unittest.TestCase):
                 "category": "Travel",
                 "project": "ProjA",
                 "notes": "Edited by Finance",
+                "approved_by": "Director Name",
+                "requested_by": "Requester Name",
             },
         )
         self.assertEqual(edit_res.status_code, 200)
+        dec_after_edit = self.client.get("/api/reports/monthly?month=2026-12").json()
+        self.assertEqual(dec_after_edit["posted_entries"][0]["approved_by"], "Director Name")
+        self.assertEqual(dec_after_edit["posted_entries"][0]["requested_by"], "Requester Name")
 
         # Vault balance reconciled from -200 to +800 (payment reduced by 1000)
         bal_after = self.client.get("/api/cash-balance").json()

@@ -263,11 +263,15 @@ def get_monthly_report_data(
                    l.request_id, l.company_receipt_id,
                    r.purpose AS request_purpose, r.notes AS request_notes,
                    r.category_name AS request_category,
+                   r.approved_by_name AS req_approved_by_name,
+                   r.requested_by_name AS req_requested_by_name,
                    p.name AS project_name, ld.name AS ledger_name,
                    req_u.username AS requester_username,
                    mgr_u.username AS manager_username,
                    cr.receipt_reference, cr.description AS receipt_description,
                    cr.category_name AS receipt_category,
+                   cr.approved_by_name AS cr_approved_by_name,
+                   cr.requested_by_name AS cr_requested_by_name,
                    cr_p.name AS cr_project_name, cr_l.name AS cr_ledger_name,
                    cr_u.username AS cr_creator_username
             FROM ledger_entries l
@@ -392,8 +396,8 @@ def get_monthly_report_data(
 
                     ledger_name = r["cr_ledger_name"] or "Company Receipts"
                     desc = r["receipt_description"] or r["entry_description"]
-                    approved_by = r["cr_creator_username"] or "Admin"
-                    requested_by = "Company"
+                    approved_by = r["cr_approved_by_name"] or r["cr_creator_username"] or "Admin"
+                    requested_by = r["cr_requested_by_name"] or "Company"
                     cat_name = r["receipt_category"] or "Cash replenishment"
                     proj_name = r["cr_project_name"] or "Petty Cash HQ"
                     supportings_list = []
@@ -412,8 +416,8 @@ def get_monthly_report_data(
 
                     ledger_name = r["ledger_name"] or "General"
                     desc = r["request_purpose"] or r["entry_description"]
-                    approved_by = r["manager_username"] or ""
-                    requested_by = r["requester_username"] or ""
+                    approved_by = r["req_approved_by_name"] or r["manager_username"] or ""
+                    requested_by = r["req_requested_by_name"] or r["requester_username"] or ""
                     cat_name = r["request_category"] or "General Expense"
                     proj_name = r["project_name"] or "General"
                     req_id = r["request_id"]
@@ -675,6 +679,8 @@ def update_report_entry(
     category_name: Optional[str] = None,
     project_name: Optional[str] = None,
     notes: Optional[str] = None,
+    approved_by: Optional[str] = None,
+    requested_by: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Allow Finance to edit a posted report row and reconcile vault balance by any amount difference."""
     try:
@@ -749,38 +755,44 @@ def update_report_entry(
 
             if le.get("request_id"):
                 req_row = connection.execute(
-                    f"SELECT project_id, ledger_id, category_name FROM petty_cash_requests WHERE id = {marker}",
+                    f"SELECT project_id, ledger_id, category_name, approved_by_name, requested_by_name FROM petty_cash_requests WHERE id = {marker}",
                     (le["request_id"],),
                 ).fetchone()
                 final_proj = proj_id or (req_row["project_id"] if req_row else None)
                 final_ledg = ledg_id or (req_row["ledger_id"] if req_row else None)
                 final_cat = clean_cat or (req_row["category_name"] if req_row else "General Expense")
+                final_approved = (approved_by.strip() or None) if approved_by is not None else (req_row["approved_by_name"] if req_row else None)
+                final_requested = (requested_by.strip() or None) if requested_by is not None else (req_row["requested_by_name"] if req_row else None)
                 connection.execute(
                     f"""
                     UPDATE petty_cash_requests
                     SET amount = {marker}, purpose = {marker}, notes = {marker},
                         category_name = {marker}, project_id = {marker}, ledger_id = {marker},
+                        approved_by_name = {marker}, requested_by_name = {marker},
                         updated_at = {marker}
                     WHERE id = {marker}
                     """,
-                    (str(new_amt), clean_desc, clean_notes, final_cat, final_proj, final_ledg, timestamp, le["request_id"]),
+                    (str(new_amt), clean_desc, clean_notes, final_cat, final_proj, final_ledg, final_approved, final_requested, timestamp, le["request_id"]),
                 )
             elif le.get("company_receipt_id"):
                 rc_row = connection.execute(
-                    f"SELECT project_id, ledger_id, category_name FROM company_receipts WHERE id = {marker}",
+                    f"SELECT project_id, ledger_id, category_name, approved_by_name, requested_by_name FROM company_receipts WHERE id = {marker}",
                     (le["company_receipt_id"],),
                 ).fetchone()
                 final_proj = proj_id or (rc_row["project_id"] if rc_row else None)
                 final_ledg = ledg_id or (rc_row["ledger_id"] if rc_row else None)
                 final_cat = clean_cat or (rc_row["category_name"] if rc_row else "Cash replenishment")
+                final_approved = (approved_by.strip() or None) if approved_by is not None else (rc_row["approved_by_name"] if rc_row else None)
+                final_requested = (requested_by.strip() or None) if requested_by is not None else (rc_row["requested_by_name"] if rc_row else None)
                 connection.execute(
                     f"""
                     UPDATE company_receipts
                     SET amount = {marker}, receipt_date = {marker}, description = {marker},
-                        category_name = {marker}, project_id = {marker}, ledger_id = {marker}
+                        category_name = {marker}, project_id = {marker}, ledger_id = {marker},
+                        approved_by_name = {marker}, requested_by_name = {marker}
                     WHERE id = {marker}
                     """,
-                    (str(new_amt), clean_date, clean_desc, final_cat, final_proj, final_ledg, le["company_receipt_id"]),
+                    (str(new_amt), clean_date, clean_desc, final_cat, final_proj, final_ledg, final_approved, final_requested, le["company_receipt_id"]),
                 )
 
             record_audit_event(
@@ -1067,6 +1079,8 @@ def sync_session_to_reports(
             "category": cat_val,
             "project": proj_val,
             "notes": notes_val,
+            "approved_by": (tx.get("approved") or tx.get("approved_by") or "").strip(),
+            "requested_by": (tx.get("requested_by") or "").strip(),
         })
 
     if not normalized_txs:
@@ -1102,9 +1116,9 @@ def sync_session_to_reports(
                     INSERT INTO company_receipts
                         (id, cash_account_id, amount, receipt_date, description,
                          receipt_reference, idempotency_key, project_id, ledger_id,
-                         category_name, created_by, created_at)
+                         category_name, approved_by_name, requested_by_name, created_by, created_at)
                     VALUES ({marker}, {marker}, {marker}, {marker}, {marker},
-                            {marker}, {marker}, {marker}, {marker}, {marker}, {marker}, {marker})
+                            {marker}, {marker}, {marker}, {marker}, {marker}, {marker}, {marker}, {marker}, {marker})
                     """,
                     (
                         rc_id,
@@ -1117,6 +1131,8 @@ def sync_session_to_reports(
                         proj_id,
                         ledg_id,
                         cat_name,
+                        tx["approved_by"] or None,
+                        tx["requested_by"] or None,
                         finance_user_id,
                         timestamp,
                     ),
@@ -1152,12 +1168,12 @@ def sync_session_to_reports(
                     INSERT INTO petty_cash_requests
                         (id, requester_id, approving_manager_id, assigned_finance_id, request_type,
                          project_id, ledger_id, category_id, category_name, cash_account_id,
-                         request_date, amount, purpose, notes, status,
-                         submitted_at, approved_at, posted_at, created_at, updated_at)
+                         request_date, amount, purpose, notes, approved_by_name, requested_by_name,
+                         status, submitted_at, approved_at, posted_at, created_at, updated_at)
                     VALUES ({marker}, {marker}, {marker}, {marker}, 'FINANCE_DIRECT',
                             {marker}, {marker}, 'system-request-category', {marker}, {marker},
-                            {marker}, {marker}, {marker}, {marker}, 'POSTED',
-                            {marker}, {marker}, {marker}, {marker}, {marker})
+                            {marker}, {marker}, {marker}, {marker}, {marker}, {marker},
+                            'POSTED', {marker}, {marker}, {marker}, {marker}, {marker})
                     """,
                     (
                         req_id,
@@ -1172,6 +1188,8 @@ def sync_session_to_reports(
                         format(tx["payment"], "f"),
                         tx["description"],
                         tx["notes"] or None,
+                        tx["approved_by"] or None,
+                        tx["requested_by"] or None,
                         timestamp,
                         timestamp,
                         timestamp,

@@ -847,6 +847,8 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
       category: tx.category || '',
       project: tx.project || '',
       notes: tx.notes || '',
+      approved_by: tx.approved_by || '',
+      requested_by: tx.requested_by || '',
       isReceipt: Boolean(tx.receipt),
     });
     setEditEntryModalOpen(true);
@@ -870,6 +872,8 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
         category: editingEntry.category,
         project: editingEntry.project,
         notes: editingEntry.notes,
+        approved_by: editingEntry.approved_by,
+        requested_by: editingEntry.requested_by,
       });
       addToast({
         type: 'success',
@@ -4142,6 +4146,26 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                   type="text"
                   value={editingEntry.project}
                   onChange={(e) => setEditingEntry({ ...editingEntry, project: e.target.value })}
+                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-slate-400 mb-1">Approved By</label>
+                <input
+                  type="text"
+                  value={editingEntry.approved_by || ''}
+                  onChange={(e) => setEditingEntry({ ...editingEntry, approved_by: e.target.value })}
+                  className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">Requested By</label>
+                <input
+                  type="text"
+                  value={editingEntry.requested_by || ''}
+                  onChange={(e) => setEditingEntry({ ...editingEntry, requested_by: e.target.value })}
                   className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100"
                 />
               </div>

@@ -1836,6 +1836,8 @@ class ReportEntryUpdateRequest(BaseModel):
     category: Optional[str] = None
     project: Optional[str] = None
     notes: Optional[str] = None
+    approved_by: Optional[str] = None
+    requested_by: Optional[str] = None
 
 
 @app.put("/api/reports/entries/{entry_id}", tags=["Reports & Exports"], summary="Edit a posted report entry (Finance)")
@@ -1856,6 +1858,8 @@ def api_update_report_entry(
             category_name=req.category,
             project_name=req.project,
             notes=req.notes,
+            approved_by=req.approved_by,
+            requested_by=req.requested_by,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
