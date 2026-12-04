@@ -400,6 +400,10 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
 
   const handleCreateDirectExpense = async (e) => {
     e.preventDefault();
+    if (!directExpApprovedBy.trim() || !directExpRequestedBy.trim()) {
+      addToast({ type: 'error', message: 'Approved By and Requested By are required.' });
+      return;
+    }
     try {
       setIsSubmitting(true);
       await api.createFinanceDirectExpense({
@@ -638,6 +642,10 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
     }
     if (!receiptCategory.trim()) {
       addToast({ type: 'error', message: 'Category is required.' });
+      return;
+    }
+    if (!receiptApprovedBy.trim() || !receiptRequestedBy.trim()) {
+      addToast({ type: 'error', message: 'Approved By and Requested By are required.' });
       return;
     }
     try {
@@ -1769,12 +1777,12 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-slate-300 font-medium mb-1">Approved By (Optional)</label>
-                <input type="text" maxLength={120} value={directExpApprovedBy} onChange={(e) => setDirectExpApprovedBy(e.target.value)} placeholder="e.g. Rajesh" className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded text-slate-100" />
+                <label className="block text-slate-300 font-medium mb-1">Approved By *</label>
+                <input type="text" required maxLength={120} value={directExpApprovedBy} onChange={(e) => setDirectExpApprovedBy(e.target.value)} placeholder="e.g. Rajesh" className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded text-slate-100" />
               </div>
               <div>
-                <label className="block text-slate-300 font-medium mb-1">Requested By (Optional)</label>
-                <input type="text" maxLength={120} value={directExpRequestedBy} onChange={(e) => setDirectExpRequestedBy(e.target.value)} placeholder={user?.username || 'e.g. Rahul'} className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded text-slate-100" />
+                <label className="block text-slate-300 font-medium mb-1">Requested By *</label>
+                <input type="text" required maxLength={120} value={directExpRequestedBy} onChange={(e) => setDirectExpRequestedBy(e.target.value)} placeholder={user?.username || 'e.g. Rahul'} className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded text-slate-100" />
               </div>
             </div>
             <div className="flex justify-end">
@@ -3913,9 +3921,10 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-slate-300 font-medium mb-1">Approved By (Optional)</label>
+              <label className="block text-slate-300 font-medium mb-1">Approved By *</label>
               <input
                 type="text"
+                required
                 maxLength={120}
                 value={receiptApprovedBy}
                 onChange={(e) => setReceiptApprovedBy(e.target.value)}
@@ -3924,9 +3933,10 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
               />
             </div>
             <div>
-              <label className="block text-slate-300 font-medium mb-1">Requested By (Optional)</label>
+              <label className="block text-slate-300 font-medium mb-1">Requested By *</label>
               <input
                 type="text"
+                required
                 maxLength={120}
                 value={receiptRequestedBy}
                 onChange={(e) => setReceiptRequestedBy(e.target.value)}
