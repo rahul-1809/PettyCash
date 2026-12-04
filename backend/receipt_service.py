@@ -77,6 +77,8 @@ def create_company_receipt(
     category: Optional[str] = None,
     project_id: Optional[str] = None,
     client_idempotency_key: Optional[str] = None,
+    approved_by: Optional[str] = None,
+    requested_by: Optional[str] = None,
 ) -> dict:
     normalized_amount = _amount(amount)
     normalized_date = _date(receipt_date)
@@ -184,10 +186,10 @@ def create_company_receipt(
                 INSERT INTO company_receipts
                     (id, cash_account_id, amount, receipt_date, description,
                      receipt_reference, idempotency_key, created_by, created_at,
-                     project_id, ledger_id, category_name)
+                     project_id, ledger_id, category_name, approved_by_name, requested_by_name)
                 VALUES ({marker}, {marker}, {marker}, {marker}, {marker},
                         {marker}, {marker}, {marker}, {marker}, {marker},
-                        {marker}, {marker})
+                        {marker}, {marker}, {marker}, {marker})
                 """,
                 (
                     receipt_id,
@@ -202,6 +204,8 @@ def create_company_receipt(
                     project_id,
                     ledger_id,
                     category,
+                    (approved_by or "").strip() or None,
+                    (requested_by or "").strip() or None,
                 ),
             )
             connection.execute(

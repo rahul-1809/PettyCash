@@ -129,6 +129,8 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
   const [directExpCategory, setDirectExpCategory] = useState('');
   const [directExpPurpose, setDirectExpPurpose] = useState('');
   const [directExpNotes, setDirectExpNotes] = useState('');
+  const [directExpApprovedBy, setDirectExpApprovedBy] = useState('');
+  const [directExpRequestedBy, setDirectExpRequestedBy] = useState('');
   const [directExpensesList, setDirectExpensesList] = useState([]);
   const [directExpPage, setDirectExpPage] = useState(1);
   const [directExpPageSize, setDirectExpPageSize] = useState(10);
@@ -165,6 +167,8 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
   const [receiptDate, setReceiptDate] = useState(new Date().toISOString().split('T')[0]);
   const [receiptDesc, setReceiptDesc] = useState('');
   const [receiptCategory, setReceiptCategory] = useState('Cash replenishment');
+  const [receiptApprovedBy, setReceiptApprovedBy] = useState('');
+  const [receiptRequestedBy, setReceiptRequestedBy] = useState('');
   const [receiptLedgerId, setReceiptLedgerId] = useState('');
   const [receiptProjectId, setReceiptProjectId] = useState('');
 
@@ -406,6 +410,8 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
         amount: parseFloat(directExpAmount),
         purpose: directExpPurpose.trim(),
         notes: directExpNotes.trim() || null,
+        approved_by: directExpApprovedBy.trim() || null,
+        requested_by: directExpRequestedBy.trim() || null,
       });
       addToast({
         type: 'success',
@@ -416,6 +422,8 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
       setDirectExpCategory('');
       setDirectExpPurpose('');
       setDirectExpNotes('');
+      setDirectExpApprovedBy('');
+      setDirectExpRequestedBy('');
       api.clearCache();
       loadData(true);
     } catch (err) {
@@ -641,11 +649,15 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
         category: receiptCategory.trim(),
         ledger_id: receiptLedgerId || undefined,
         project_id: receiptProjectId || undefined,
+        approved_by: receiptApprovedBy.trim() || undefined,
+        requested_by: receiptRequestedBy.trim() || undefined,
       });
       addToast({ type: 'success', title: 'Receipt Created', message: 'Company receipt posted directly.' });
       setReceiptModalOpen(false);
       setReceiptAmount('');
       setReceiptDesc('');
+      setReceiptApprovedBy('');
+      setReceiptRequestedBy('');
       loadData();
     } catch (err) {
       addToast({ type: 'error', message: err.message });
@@ -1754,6 +1766,16 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
             <div>
               <label className="block text-slate-300 font-medium mb-1">Notes (Optional)</label>
               <input type="text" maxLength={2000} value={directExpNotes} onChange={(e) => setDirectExpNotes(e.target.value)} className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded text-slate-100" />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-slate-300 font-medium mb-1">Approved By (Optional)</label>
+                <input type="text" maxLength={120} value={directExpApprovedBy} onChange={(e) => setDirectExpApprovedBy(e.target.value)} placeholder="e.g. Rajesh" className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded text-slate-100" />
+              </div>
+              <div>
+                <label className="block text-slate-300 font-medium mb-1">Requested By (Optional)</label>
+                <input type="text" maxLength={120} value={directExpRequestedBy} onChange={(e) => setDirectExpRequestedBy(e.target.value)} placeholder={user?.username || 'e.g. Rahul'} className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded text-slate-100" />
+              </div>
             </div>
             <div className="flex justify-end">
               <button type="submit" disabled={isSubmitting} className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold cursor-pointer disabled:opacity-50">
@@ -3888,6 +3910,30 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
               <option value="Company Capital Top-up" />
               <option value="Partner Contribution" />
             </datalist>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-slate-300 font-medium mb-1">Approved By (Optional)</label>
+              <input
+                type="text"
+                maxLength={120}
+                value={receiptApprovedBy}
+                onChange={(e) => setReceiptApprovedBy(e.target.value)}
+                placeholder={user?.username || 'e.g. Rahul'}
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-300 font-medium mb-1">Requested By (Optional)</label>
+              <input
+                type="text"
+                maxLength={120}
+                value={receiptRequestedBy}
+                onChange={(e) => setReceiptRequestedBy(e.target.value)}
+                placeholder="Company"
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3 pt-1">

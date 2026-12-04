@@ -553,6 +553,8 @@ class FinanceDirectExpenseRequest(BaseModel):
     purpose: str = Field(..., min_length=1, max_length=500)
     notes: Optional[str] = Field(None, max_length=2000)
     cash_account_id: Optional[str] = "system-main-cash"
+    approved_by: Optional[str] = None
+    requested_by: Optional[str] = None
 
     @field_validator("amount", mode="after")
     @classmethod
@@ -616,6 +618,8 @@ class CompanyReceiptRequest(BaseModel):
     category: Optional[str] = None
     project_id: Optional[str] = None
     idempotency_key: Optional[str] = None
+    approved_by: Optional[str] = None
+    requested_by: Optional[str] = None
 
     @field_validator("amount", mode="after")
     @classmethod
@@ -1297,6 +1301,8 @@ def create_cash_receipt(
             category=req.category,
             project_id=req.project_id,
             client_idempotency_key=client_key,
+            approved_by=req.approved_by,
+            requested_by=req.requested_by,
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -1515,6 +1521,8 @@ def api_finance_direct_expense(
             purpose=req.purpose,
             notes=req.notes,
             cash_account_id=req.cash_account_id or "system-main-cash",
+            approved_by=req.approved_by,
+            requested_by=req.requested_by,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

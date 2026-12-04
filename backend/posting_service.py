@@ -268,6 +268,8 @@ def create_finance_direct_expense(
     purpose: str,
     notes: Optional[str] = None,
     cash_account_id: str = "system-main-cash",
+    approved_by: Optional[str] = None,
+    requested_by: Optional[str] = None,
 ) -> dict:
     """Directly records and posts a Finance user's company expenditure without prior approval."""
     effective_date = _validate_date(effective_date)
@@ -356,12 +358,12 @@ def create_finance_direct_expense(
                     INSERT INTO petty_cash_requests
                         (id, requester_id, approving_manager_id, assigned_finance_id, request_type,
                          project_id, ledger_id, category_id, category_name, cash_account_id,
-                         request_date, amount, purpose, notes, status,
-                         submitted_at, approved_at, posted_at, created_at, updated_at)
+                         request_date, amount, purpose, notes, approved_by_name, requested_by_name,
+                         status, submitted_at, approved_at, posted_at, created_at, updated_at)
                     VALUES ({marker}, {marker}, {marker}, {marker}, 'FINANCE_DIRECT',
                             {marker}, {marker}, 'system-request-category', {marker}, {marker},
-                            {marker}, {marker}, {marker}, {marker}, 'POSTED',
-                            {marker}, {marker}, {marker}, {marker}, {marker})
+                            {marker}, {marker}, {marker}, {marker}, {marker}, {marker},
+                            'POSTED', {marker}, {marker}, {marker}, {marker}, {marker})
                     """,
                     (
                         request_id,
@@ -376,6 +378,8 @@ def create_finance_direct_expense(
                         format(dec_amount, "f"),
                         purpose.strip(),
                         notes.strip() if notes else None,
+                        (approved_by or "").strip() or None,
+                        (requested_by or "").strip() or None,
                         timestamp,
                         timestamp,
                         timestamp,
