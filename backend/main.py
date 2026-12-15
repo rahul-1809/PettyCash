@@ -417,7 +417,10 @@ class TransactionItem(BaseModel):
     payment: Optional[float] = 0.0
     balance: Optional[float] = 0.0
     approved: Optional[str] = ""
+    approved_by: Optional[str] = ""
     requested_by: Optional[str] = ""
+    card: Optional[str] = ""
+    card_id: Optional[str] = ""
     category: Optional[str] = ""
     project: Optional[str] = ""
     status: Optional[str] = "NA"
@@ -2618,9 +2621,21 @@ def api_delete_credit_card(
 @app.get("/api/credit-card-entries", tags=["Credit Card Utility"], summary="Get credit card workspace")
 def api_get_credit_card_workspace(
     card_id: Optional[str] = None,
+    month: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    page: int = 1,
+    page_size: int = 25,
     user: dict = Depends(require_roles("Finance", "Director")),
 ):
-    return get_credit_card_workspace(card_id=card_id)
+    return get_credit_card_workspace(
+        card_id=card_id,
+        month=month,
+        start_date=start_date,
+        end_date=end_date,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @app.put("/api/credit-card-entries/settings", tags=["Credit Card Utility"], summary="Update credit card opening balance and date range")

@@ -4,7 +4,7 @@ import {
   Upload, Download, Plus, Trash2, Edit2, Search,
   CreditCard, IndianRupee, TrendingUp, TrendingDown,
   PieChart, Table, CheckCircle2, AlertCircle, X,
-  Eye, FileDown, RefreshCw, Archive, ExternalLink,
+  Eye, FileDown, RefreshCw, Archive, ExternalLink, Calendar,
 } from 'lucide-react';
 import TablePagination from './TablePagination';
 
@@ -57,12 +57,17 @@ export default function CreditCardTool({ readOnly = false }) {
   const [globalProjects, setGlobalProjects] = useState([]);
   const [activeTab, setActiveTab] = useState('transactions');
 
-  // Filters & Pagination
+  // Period & Filters & Pagination
+  const [periodMode, setPeriodMode] = useState('all'); // 'all' | 'month' | 'custom'
+  const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedProject, setSelectedProject] = useState('ALL');
   const [selectedLedger, setSelectedLedger] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useState(25);
+  const workspaceCacheRef = useRef(new Map());
 
   // Modals & UI state
   const [isAddCardModalOpen, setIsAddCardModalOpen] = useState(false);
@@ -102,13 +107,52 @@ export default function CreditCardTool({ readOnly = false }) {
     setTimeout(() => setToast(null), 4000);
   }, []);
 
-  const fetchWorkspace = useCallback(async (cardFilter = selectedCardId) => {
+  const getActivePeriodParams = useCallback(() => {
+    if (periodMode === 'month' && selectedMonth) {
+      return { month: selectedMonth };
+    }
+    if (periodMode === 'custom') {
+      return {
+        startDate: customStartDate || undefined,
+        endDate: customEndDate || undefined,
+      };
+    }
+    return {};
+  }, [periodMode, selectedMonth, customStartDate, customEndDate]);
+
+  const fetchWorkspace = useCallback(async (cardFilter = selectedCardId, { forceRefresh = false } = {}) => {
+    const periodParams = getActivePeriodParams();
+    const cacheKey = JSON.stringify({ cardFilter, ...periodParams });
+
+    if (forceRefresh) {
+      workspaceCacheRef.current.clear();
+    } else if (workspaceCacheRef.current.has(cacheKey)) {
+      const cached = workspaceCacheRef.current.get(cacheKey);
+      setCards(cached.cards || []);
+      setOpeningBalance(Number(cached.opening_balance || 0));
+      setStartDate(cached.start_date || '');
+      setEndDate(cached.end_date || '');
+      setTransactions(cached.transactions || []);
+      setSummary(cached.summary || null);
+      setConfigState({
+        opening_balance: Number(cached.opening_balance || 0),
+        start_date: cached.start_date || '',
+        end_date: cached.end_date || '',
+      });
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     try {
       const [ws, projRes] = await Promise.all([
-        api.getCreditCardWorkspace(cardFilter),
+        api.getCreditCardWorkspace(
+          { cardId: cardFilter, ...periodParams },
+          forceRefresh ? { noCache: true } : {}
+        ),
         api.getProjectCategories().catch(() => ({ projects: [] })),
       ]);
+      workspaceCacheRef.current.set(cacheKey, ws);
       setCards(ws.cards || []);
       setOpeningBalance(Number(ws.opening_balance || 0));
       setStartDate(ws.start_date || '');
@@ -126,11 +170,11 @@ export default function CreditCardTool({ readOnly = false }) {
     } finally {
       setLoading(false);
     }
-  }, [selectedCardId, showToast]);
+  }, [selectedCardId, getActivePeriodParams, showToast]);
 
   useEffect(() => {
     fetchWorkspace(selectedCardId);
-  }, [selectedCardId, fetchWorkspace]);
+  }, [selectedCardId, periodMode, selectedMonth, customStartDate, customEndDate, fetchWorkspace]);
 
   const uniqueProjects = useMemo(() => {
     const s = new Set(globalProjects.filter(Boolean));
@@ -169,7 +213,7 @@ export default function CreditCardTool({ readOnly = false }) {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, selectedProject, selectedLedger, selectedCardId]);
+  }, [searchTerm, selectedProject, selectedLedger, selectedCardId, periodMode, selectedMonth, customStartDate, customEndDate]);
 
   const paginatedTransactions = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
@@ -188,7 +232,7 @@ export default function CreditCardTool({ readOnly = false }) {
       const created = await api.createCreditCard(newCardName.trim());
       setNewCardName('');
       showToast(`Card "${created.name}" added.`);
-      await fetchWorkspace(selectedCardId);
+      await fetchWorkspace(selectedCardId, { forceRefresh: true });
     } catch (err) {
       showToast(err.message || 'Failed to add credit card', 'error');
     } finally {
@@ -201,9 +245,10 @@ export default function CreditCardTool({ readOnly = false }) {
     try {
       await api.deleteCreditCard(card.id);
       if (selectedCardId === card.id) {
+        workspaceCacheRef.current.clear();
         setSelectedCardId('ALL');
       } else {
-        await fetchWorkspace(selectedCardId);
+        await fetchWorkspace(selectedCardId, { forceRefresh: true });
       }
       showToast(`Card "${card.name}" removed.`);
     } catch (err) {
@@ -263,7 +308,7 @@ export default function CreditCardTool({ readOnly = false }) {
       if (formState.project && !globalProjects.includes(formState.project)) {
         api.addProjectCategory(formState.project).catch(() => {});
       }
-      await fetchWorkspace(selectedCardId);
+      await fetchWorkspace(selectedCardId, { forceRefresh: true });
     } catch (err) {
       showToast(err.message || 'Failed to save entry', 'error');
     } finally {
@@ -276,7 +321,7 @@ export default function CreditCardTool({ readOnly = false }) {
     try {
       await api.deleteCreditCardEntry(tx.id);
       showToast('Entry deleted.');
-      await fetchWorkspace(selectedCardId);
+      await fetchWorkspace(selectedCardId, { forceRefresh: true });
     } catch (err) {
       showToast(err.message || 'Failed to delete entry', 'error');
     }
@@ -293,7 +338,7 @@ export default function CreditCardTool({ readOnly = false }) {
       });
       setIsConfigModalOpen(false);
       showToast('Settings updated.');
-      await fetchWorkspace(selectedCardId);
+      await fetchWorkspace(selectedCardId, { forceRefresh: true });
     } catch (err) {
       showToast(err.message || 'Failed to update settings', 'error');
     } finally {
@@ -308,7 +353,7 @@ export default function CreditCardTool({ readOnly = false }) {
     try {
       const res = await api.uploadCreditCardExcel(file, selectedCardId !== 'ALL' ? selectedCardId : null);
       showToast(`Imported ${res.imported_count || 0} row(s) from ${file.name}.`);
-      await fetchWorkspace(selectedCardId);
+      await fetchWorkspace(selectedCardId, { forceRefresh: true });
     } catch (err) {
       showToast(err.message || 'Failed to upload Excel file', 'error');
       setLoading(false);
@@ -317,15 +362,35 @@ export default function CreditCardTool({ readOnly = false }) {
     }
   };
 
+  const buildExportTransactions = () =>
+    transactions.map((t) => ({
+      id: t.id,
+      date: formatDateDisplay(t.date),
+      ledger: t.ledger || 'Credit Card',
+      memo: t.memo || '',
+      receipt: Number(t.receipt || 0),
+      payment: Number(t.payment || 0),
+      balance: Number(t.balance || 0),
+      approved: t.approved_by || '',
+      approved_by: t.approved_by || '',
+      requested_by: t.requested_by || '',
+      category: t.category || '',
+      project: t.project || '',
+      card: t.card || '',
+      card_id: t.card_id || '',
+      notes: t.notes || '',
+    }));
+
   const handleDownloadExcel = async () => {
     setIsExporting(true);
     try {
-      const blob = await api.exportCreditCardExcel({
+      const response = await api.exportCreditCardExcel({
         opening_balance: openingBalance,
-        start_date: startDate,
-        end_date: endDate,
-        transactions,
+        start_date: startDate || 'All',
+        end_date: endDate || 'Current',
+        transactions: buildExportTransactions(),
       });
+      const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -351,13 +416,14 @@ export default function CreditCardTool({ readOnly = false }) {
       const cardLabel = selectedCardId === 'ALL'
         ? 'Credit_Card_All'
         : `Credit_Card_${(cards.find((c) => c.id === selectedCardId)?.name || 'Card').replace(/\s+/g, '_')}`;
-      const blob = await api.exportCreditCardZip({
+      const response = await api.exportCreditCardZip({
         name: cardLabel,
         opening_balance: openingBalance,
-        start_date: startDate,
-        end_date: endDate,
-        transactions,
+        start_date: startDate || 'All',
+        end_date: endDate || 'Current',
+        transactions: buildExportTransactions(),
       });
+      const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -385,11 +451,12 @@ export default function CreditCardTool({ readOnly = false }) {
   const handleExportDrilldown = async () => {
     if (!drilldownData) return;
     try {
-      const blob = await api.exportCreditCardDrilldown({
+      const response = await api.exportCreditCardDrilldown({
         project: drilldownData.project,
         type: drilldownData.type,
-        transactions,
+        transactions: buildExportTransactions(),
       });
+      const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -506,12 +573,82 @@ export default function CreditCardTool({ readOnly = false }) {
 
           <button
             type="button"
-            onClick={() => fetchWorkspace(selectedCardId)}
+            onClick={() => fetchWorkspace(selectedCardId, { forceRefresh: true })}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-300 transition-colors"
             title="Refresh"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
+        </div>
+      </div>
+
+      {/* Period Selector Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-950/60 border border-slate-800 rounded-xl px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-slate-400 font-semibold uppercase tracking-wider text-[11px]">
+            <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+            Period:
+          </span>
+          <div className="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5">
+            {[
+              { id: 'all', label: 'All Dates' },
+              { id: 'month', label: 'By Month' },
+              { id: 'custom', label: 'Custom Range' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setPeriodMode(opt.id)}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                  periodMode === opt.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {periodMode === 'month' && (
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+            />
+          )}
+
+          {periodMode === 'custom' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value={customStartDate}
+                onChange={(e) => setCustomStartDate(e.target.value)}
+                className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                aria-label="Period Start Date"
+              />
+              <span className="text-slate-500">to</span>
+              <input
+                type="date"
+                value={customEndDate}
+                onChange={(e) => setCustomEndDate(e.target.value)}
+                className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                aria-label="Period End Date"
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="text-[11px] text-slate-400">
+          Active Window:{' '}
+          <span className="text-slate-200 font-semibold">
+            {periodMode === 'all'
+              ? (startDate || endDate ? `${startDate || 'Beginning'} → ${endDate || 'Present'}` : 'All Recorded Dates')
+              : periodMode === 'month'
+                ? `${startDate} → ${endDate}`
+                : `${customStartDate || 'Beginning'} → ${customEndDate || 'Present'}`}
+          </span>
         </div>
       </div>
 

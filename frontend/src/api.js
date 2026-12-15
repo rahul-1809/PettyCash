@@ -437,8 +437,17 @@ export const api = {
   listCreditCards: () => request('/credit-cards'),
   createCreditCard: (name) => request('/credit-cards', { method: 'POST', body: { name } }),
   deleteCreditCard: (id) => request(`/credit-cards/${id}`, { method: 'DELETE' }),
-  getCreditCardWorkspace: (cardId) =>
-    request(`/credit-card-entries${cardId && cardId !== 'ALL' ? `?card_id=${encodeURIComponent(cardId)}` : ''}`, { noCache: true }),
+  getCreditCardWorkspace: ({ cardId, month, startDate, endDate, page, pageSize } = {}, options = {}) => {
+    const params = new URLSearchParams();
+    if (cardId && cardId !== 'ALL') params.set('card_id', cardId);
+    if (month) params.set('month', month);
+    if (startDate) params.set('start_date', startDate);
+    if (endDate) params.set('end_date', endDate);
+    if (page) params.set('page', String(page));
+    if (pageSize) params.set('page_size', String(pageSize));
+    const qs = params.toString();
+    return request(`/credit-card-entries${qs ? `?${qs}` : ''}`, options);
+  },
   updateCreditCardSettings: (data) =>
     request('/credit-card-entries/settings', { method: 'PUT', body: data }),
   createCreditCardEntry: (data) =>

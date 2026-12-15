@@ -621,6 +621,41 @@ class ProductionHardeningTests(unittest.TestCase):
         self.assertEqual(len(ws_hdfc.json()["transactions"]), 1)
         self.assertEqual(ws_hdfc.json()["transactions"][0]["card"], "HDFC Corporate")
         self.assertEqual(ws_hdfc.json()["summary"]["total_payments"], 2500.0)
+        self.assertEqual(ws_hdfc.json()["pagination"]["total"], 1)
+        self.assertEqual(ws_hdfc.json()["pagination"]["total_pages"], 1)
+
+        # Period filtering: Dec 02 only -> 1 entry (4000) and opening_balance carries -2500 from Dec 01
+        ws_period = self.client.get("/api/credit-card-entries?start_date=2026-12-02&end_date=2026-12-02")
+        self.assertEqual(ws_period.status_code, 200)
+        self.assertEqual(len(ws_period.json()["transactions"]), 1)
+        self.assertEqual(ws_period.json()["opening_balance"], -2500.0)
+        self.assertEqual(ws_period.json()["summary"]["total_payments"], 4000.0)
+
+        # Excel & ZIP export endpoints return valid binary files
+        exp_xlsx = self.client.post(
+            "/api/credit-card-entries/export",
+            json={
+                "opening_balance": 0.0,
+                "start_date": "2026-12-01",
+                "end_date": "2026-12-31",
+                "transactions": ws_hdfc.json()["transactions"],
+            },
+        )
+        self.assertEqual(exp_xlsx.status_code, 200)
+        self.assertTrue(exp_xlsx.content.startswith(b"PK"))
+
+        exp_zip = self.client.post(
+            "/api/credit-card-entries/export-zip",
+            json={
+                "name": "Credit_Card_Test",
+                "opening_balance": 0.0,
+                "start_date": "2026-12-01",
+                "end_date": "2026-12-31",
+                "transactions": ws_hdfc.json()["transactions"],
+            },
+        )
+        self.assertEqual(exp_zip.status_code, 200)
+        self.assertTrue(exp_zip.content.startswith(b"PK"))
 
         # Director has view-only access (200 on GET, 403 on mutations)
         self.client.post(
