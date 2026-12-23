@@ -285,7 +285,7 @@ export const api = {
   reopenFinancialPeriod: (id) => request(`/financial-periods/${id}/reopen`, { method: 'POST' }),
 
   // ── Reports
-  getMonthlyReport: (month, startDate = null, endDate = null) => {
+  getMonthlyReport: (month, startDate = null, endDate = null, options = {}) => {
     const params = new URLSearchParams();
     if (startDate && endDate) {
       params.append('start_date', startDate);
@@ -294,7 +294,7 @@ export const api = {
       params.append('month', month);
     }
     const qs = params.toString();
-    return request(`/reports/monthly${qs ? `?${qs}` : ''}`);
+    return request(`/reports/monthly${qs ? `?${qs}` : ''}`, options);
   },
   updateReportEntry: (entryId, data) =>
     request(`/reports/entries/${entryId}`, { method: 'PUT', body: data }),

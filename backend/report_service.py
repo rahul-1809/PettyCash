@@ -780,13 +780,13 @@ def update_report_entry(
                 connection.execute(
                     f"""
                     UPDATE petty_cash_requests
-                    SET amount = {marker}, purpose = {marker}, notes = {marker},
+                    SET request_date = {marker}, amount = {marker}, purpose = {marker}, notes = {marker},
                         category_name = {marker}, project_id = {marker}, ledger_id = {marker},
                         approved_by_name = {marker}, requested_by_name = {marker},
                         updated_at = {marker}
                     WHERE id = {marker}
                     """,
-                    (str(new_amt), clean_desc, clean_notes, final_cat, final_proj, final_ledg, final_approved, final_requested, timestamp, le["request_id"]),
+                    (clean_date, str(new_amt), clean_desc, clean_notes, final_cat, final_proj, final_ledg, final_approved, final_requested, timestamp, le["request_id"]),
                 )
             elif le.get("company_receipt_id"):
                 rc_row = connection.execute(

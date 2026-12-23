@@ -274,7 +274,8 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
             .getMonthlyReport(
               useRange ? null : reportMonth,
               useRange ? reportStartAt : null,
-              useRange ? reportEndAt : null
+              useRange ? reportEndAt : null,
+              force ? { noCache: true } : {}
             )
             .then(d => setMonthlyReport(d))
             .catch(() => null)
@@ -903,7 +904,8 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
       });
       setEditEntryModalOpen(false);
       setEditingEntry(null);
-      loadData();
+      api.clearCache();
+      await loadData(true);
     } catch (err) {
       addToast({ type: 'error', title: 'Update Failed', message: err.message });
     } finally {
@@ -924,7 +926,8 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
         title: 'Entry Deleted',
         message: 'Report entry deleted and vault balance reconciled.',
       });
-      loadData();
+      api.clearCache();
+      await loadData(true);
     } catch (err) {
       addToast({ type: 'error', title: 'Delete Failed', message: err.message });
     } finally {
@@ -2289,7 +2292,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
         <div className="space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-3">
             <div>
-              <h1 className="text-lg font-bold text-slate-100">Standardized 12-Column Monthly Reporting</h1>
+              <h1 className="text-lg font-bold text-slate-100">Standardized Monthly Reporting</h1>
               <p className="text-xs text-slate-400 mt-0.5">
                 Audit-reconciled financial workbooks and packaged ZIP bundles with relative voucher hyperlinks.
               </p>
