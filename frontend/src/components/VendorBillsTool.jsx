@@ -65,6 +65,7 @@ export default function VendorBillsTool({ readOnly = false }) {
   const [isSaving, setIsSaving] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [toast, setToast] = useState(null);
+  const attachmentInputRef = useRef(null);
 
   const initialForm = {
     date: new Date().toISOString().split('T')[0],
@@ -682,25 +683,44 @@ export default function VendorBillsTool({ readOnly = false }) {
 
             <div>
               <label className="block text-slate-300 font-medium mb-1">Bill Attachment (Optional)</label>
+              <input
+                ref={attachmentInputRef}
+                type="file"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  const att = await readAttachment(f);
+                  setFormState((s) => ({ ...s, attachment: att }));
+                }}
+              />
               <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="file"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    const att = await readAttachment(f);
-                    setFormState((s) => ({ ...s, attachment: att }));
-                  }}
-                  className="text-xs text-slate-300"
-                />
+                <button
+                  type="button"
+                  onClick={() => attachmentInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+                >
+                  <Paperclip className="w-3.5 h-3.5 text-emerald-400" />
+                  {formState.attachment ? 'Replace File' : 'Attach File'}
+                </button>
                 {formState.attachment && (
-                  <button
-                    type="button"
-                    onClick={() => setFormState((s) => ({ ...s, attachment: null }))}
-                    className="text-rose-400 hover:text-rose-300 text-xs cursor-pointer"
-                  >
-                    Remove ({formState.attachment.name})
-                  </button>
+                  <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-slate-950 border border-slate-700 text-xs text-slate-200 max-w-full">
+                    <Paperclip className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <span className="truncate max-w-[200px]" title={formState.attachment.name}>
+                      {formState.attachment.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormState((s) => ({ ...s, attachment: null }));
+                        if (attachmentInputRef.current) attachmentInputRef.current.value = '';
+                      }}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-800/70 text-[11px] font-medium text-rose-300 hover:text-rose-100 transition-colors cursor-pointer shrink-0"
+                      title="Remove attachment"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
