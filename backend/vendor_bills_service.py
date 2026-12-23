@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import base64
 import calendar
 import copy
 import io
 import json
 import math
+import re
 import secrets
 import threading
 import time
+import zipfile
 from typing import Any, Dict, List, Optional
 
 import openpyxl
@@ -318,8 +321,9 @@ def generate_vendor_bills_excel(
     bills: List[Dict[str, Any]],
     start_date: str = "",
     end_date: str = "",
+    hyperlink_map: Optional[Dict[int, str]] = None,
 ) -> io.BytesIO:
-    """Generate a styled Excel workbook for Vendor Bills."""
+    """Generate a styled Excel workbook for Vendor Bills (with optional relative hyperlinks)."""
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Vendor Bills"
@@ -328,6 +332,7 @@ def generate_vendor_bills_excel(
     header_font = Font(color="FFFFFF", bold=True, size=11)
     total_fill = PatternFill(start_color="ECFDF5", end_color="ECFDF5", fill_type="solid")
     total_font = Font(color="065F46", bold=True, size=11)
+    link_font = Font(color="2563EB", underline="single", size=11)
 
     title_text = "Vendor Bills Report"
     if start_date or end_date:
@@ -350,18 +355,22 @@ def generate_vendor_bills_excel(
     ws.row_dimensions[3].height = 22
 
     total_amount = 0.0
-    for idx, b in enumerate(bills, start=4):
+    for bill_idx, b in enumerate(bills):
+        row_idx = bill_idx + 4
         amt = round(float(b.get("amount") or 0), 2)
         total_amount += amt
-        ws.cell(row=idx, column=1, value=str(b.get("date") or ""))
-        ws.cell(row=idx, column=2, value=str(b.get("payment_mode") or ""))
-        amt_cell = ws.cell(row=idx, column=3, value=amt)
+        ws.cell(row=row_idx, column=1, value=str(b.get("date") or ""))
+        ws.cell(row=row_idx, column=2, value=str(b.get("payment_mode") or ""))
+        amt_cell = ws.cell(row=row_idx, column=3, value=amt)
         amt_cell.number_format = "#,##0.00"
         amt_cell.alignment = Alignment(horizontal="right")
-        ws.cell(row=idx, column=4, value=str(b.get("vendor_name") or ""))
-        ws.cell(row=idx, column=5, value=str(b.get("description") or ""))
+        ws.cell(row=row_idx, column=4, value=str(b.get("vendor_name") or ""))
+        ws.cell(row=row_idx, column=5, value=str(b.get("description") or ""))
         att = b.get("attachment")
-        ws.cell(row=idx, column=6, value=att.get("name", "") if isinstance(att, dict) else "")
+        att_cell = ws.cell(row=row_idx, column=6, value=att.get("name", "") if isinstance(att, dict) else "")
+        if hyperlink_map and bill_idx in hyperlink_map:
+            att_cell.hyperlink = hyperlink_map[bill_idx]
+            att_cell.font = link_font
 
     total_row = len(bills) + 4
     ws.cell(row=total_row, column=1, value="TOTAL").font = total_font
@@ -375,7 +384,7 @@ def generate_vendor_bills_excel(
     for col_idx in (4, 5, 6):
         ws.cell(row=total_row, column=col_idx).fill = total_fill
 
-    col_widths = [14, 22, 16, 26, 40, 24]
+    col_widths = [14, 22, 16, 26, 40, 28]
     for col_idx, width in enumerate(col_widths, start=1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = width
 
@@ -383,3 +392,59 @@ def generate_vendor_bills_excel(
     wb.save(buf)
     buf.seek(0)
     return buf
+
+
+def generate_vendor_bills_zip_bundle(
+    bills: List[Dict[str, Any]],
+    start_date: str = "",
+    end_date: str = "",
+) -> io.BytesIO:
+    """Create a ZIP bundle containing Vendor_Bills.xlsx with relative hyperlinks and all attachments."""
+    hyperlink_map: Dict[int, str] = {}
+    used_names: set[str] = set()
+    attachment_files: List[tuple[str, bytes]] = []
+
+    for idx, b in enumerate(bills):
+        att = b.get("attachment")
+        if not isinstance(att, dict) or not att.get("data"):
+            continue
+        raw_name = str(att.get("name") or f"attachment_{idx + 1}")
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name).strip("._") or f"attachment_{idx + 1}"
+        # Ensure unique filename inside attachments/
+        candidate = safe_name
+        counter = 1
+        stem, dot, ext = safe_name.rpartition(".")
+        if not stem:
+            stem, dot, ext = safe_name, "", ""
+        while candidate.lower() in used_names:
+            candidate = f"{stem}_{counter}{dot}{ext}"
+            counter += 1
+        used_names.add(candidate.lower())
+
+        try:
+            file_bytes = base64.b64decode(att["data"])
+        except Exception:
+            continue
+
+        rel_path = f"attachments/{candidate}"
+        hyperlink_map[idx] = rel_path
+        attachment_files.append((rel_path, file_bytes))
+
+    excel_buf = generate_vendor_bills_excel(
+        bills=bills,
+        start_date=start_date,
+        end_date=end_date,
+        hyperlink_map=hyperlink_map,
+    )
+
+    zip_buf = io.BytesIO()
+    suffix = f"{start_date or 'All'}_to_{end_date or 'Current'}" if (start_date or end_date) else "All"
+    xlsx_name = f"Vendor_Bills_{suffix}.xlsx".replace(" ", "_").replace("/", "-")
+
+    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(xlsx_name, excel_buf.getvalue())
+        for rel_path, file_bytes in attachment_files:
+            zf.writestr(rel_path, file_bytes)
+
+    zip_buf.seek(0)
+    return zip_buf

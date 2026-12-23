@@ -3,7 +3,7 @@ import { api } from '../api';
 import {
   FileText, Plus, Trash2, Edit2, Search, Download,
   Calendar, IndianRupee, CheckCircle2, AlertCircle,
-  RefreshCw, Paperclip, Wallet,
+  RefreshCw, Paperclip, Wallet, Archive,
 } from 'lucide-react';
 import Modal from './Modal';
 import TablePagination from './TablePagination';
@@ -64,6 +64,7 @@ export default function VendorBillsTool({ readOnly = false }) {
   const [useCustomMode, setUseCustomMode] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportingZip, setIsExportingZip] = useState(false);
   const [toast, setToast] = useState(null);
   const attachmentInputRef = useRef(null);
 
@@ -267,6 +268,32 @@ export default function VendorBillsTool({ readOnly = false }) {
     }
   };
 
+  const handleExportZip = async () => {
+    setIsExportingZip(true);
+    try {
+      const q = getQueryParams();
+      const response = await api.exportVendorBillsZip({
+        bills: filteredBills,
+        start_date: q.month ? `${q.month}-01` : (q.startDate || ''),
+        end_date: q.month ? q.month : (q.endDate || ''),
+      });
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Vendor_Bills_${selectedMode === 'ALL' ? 'All' : selectedMode.replace(/\s+/g, '_')}_Bundle.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      showToast('ZIP bundle with attachments exported.');
+    } catch (err) {
+      showToast(err.message || 'ZIP export failed', 'error');
+    } finally {
+      setIsExportingZip(false);
+    }
+  };
+
   return (
     <div className="min-h-[600px] text-slate-100 p-3 sm:p-5 space-y-5 relative">
       {toast && (
@@ -324,6 +351,15 @@ export default function VendorBillsTool({ readOnly = false }) {
           >
             <Download className="w-3.5 h-3.5 text-emerald-400" />
             {isExporting ? 'Exporting…' : 'Download Excel'}
+          </button>
+          <button
+            type="button"
+            onClick={handleExportZip}
+            disabled={isExportingZip}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            <Archive className="w-3.5 h-3.5 text-amber-400" />
+            {isExportingZip ? 'Zipping…' : 'Download ZIP Bundle'}
           </button>
           <button
             type="button"

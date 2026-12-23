@@ -768,6 +768,32 @@ class ProductionHardeningTests(unittest.TestCase):
         self.assertEqual(exp.status_code, 200)
         self.assertTrue(exp.content.startswith(b"PK"))
 
+        # ZIP bundle export includes Excel + attachment file
+        import base64
+        import io
+        import zipfile
+        bills_with_att = [
+            {
+                **dec_res.json()["bills"][0],
+                "attachment": {
+                    "name": "invoice 1.txt",
+                    "type": "text/plain",
+                    "size": 5,
+                    "data": base64.b64encode(b"hello").decode("ascii"),
+                },
+            }
+        ]
+        exp_zip = self.client.post(
+            "/api/vendor-bills/export-zip",
+            json={"bills": bills_with_att, "start_date": "2026-12-01", "end_date": "2026-12-31"},
+        )
+        self.assertEqual(exp_zip.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(exp_zip.content)) as zf:
+            names = zf.namelist()
+            self.assertTrue(any(n.endswith(".xlsx") for n in names))
+            self.assertIn("attachments/invoice_1.txt", names)
+            self.assertEqual(zf.read("attachments/invoice_1.txt"), b"hello")
+
         # Director has view-only access (200 on GET/export, 403 on mutations)
         self.client.post(
             "/api/auth/login",

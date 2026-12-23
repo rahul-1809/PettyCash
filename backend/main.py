@@ -136,6 +136,7 @@ try:
         update_vendor_bill,
         delete_vendor_bill,
         generate_vendor_bills_excel,
+        generate_vendor_bills_zip_bundle,
     )
     from backend.observability import (
         CorrelationIdMiddleware,
@@ -274,6 +275,7 @@ except ImportError:
         update_vendor_bill,
         delete_vendor_bill,
         generate_vendor_bills_excel,
+        generate_vendor_bills_zip_bundle,
     )
     from observability import (
         CorrelationIdMiddleware,
@@ -2873,6 +2875,25 @@ def api_export_vendor_bills_excel(
     return StreamingResponse(
         excel_buffer,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/api/vendor-bills/export-zip", tags=["Vendor Bills"], summary="Export vendor bills ZIP bundle with attachments (Finance & Director)")
+def api_export_vendor_bills_zip(
+    req: VendorBillsExportRequest,
+    user: dict = Depends(require_roles("Finance", "Director")),
+):
+    zip_buf = generate_vendor_bills_zip_bundle(
+        bills=req.bills,
+        start_date=req.start_date or "",
+        end_date=req.end_date or "",
+    )
+    suffix = f"{req.start_date or 'All'}_to_{req.end_date or 'Current'}" if (req.start_date or req.end_date) else "All"
+    filename = f"Vendor_Bills_{suffix}_Bundle.zip".replace(" ", "_").replace("/", "-")
+    return StreamingResponse(
+        zip_buf,
+        media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 

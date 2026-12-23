@@ -487,4 +487,6 @@ export const api = {
     request(`/vendor-bills/${id}`, { method: 'DELETE' }),
   exportVendorBillsExcel: (data) =>
     request('/vendor-bills/export', { method: 'POST', body: data }),
+  exportVendorBillsZip: (data) =>
+    request('/vendor-bills/export-zip', { method: 'POST', body: data }),
 };
