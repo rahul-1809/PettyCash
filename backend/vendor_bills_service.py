@@ -135,7 +135,7 @@ def list_vendor_bills(
         ).fetchall()
 
         mode_rows = connection.execute(
-            "SELECT DISTINCT payment_mode FROM vendor_bills ORDER BY LOWER(payment_mode) ASC"
+            "SELECT DISTINCT payment_mode FROM vendor_bills"
         ).fetchall()
 
     bills = [_row_to_bill(r) for r in rows]
@@ -150,7 +150,7 @@ def list_vendor_bills(
     by_mode = sorted(by_mode_map.values(), key=lambda x: (-x["amount"], x["mode"].lower()))
     available_modes = list(DEFAULT_PAYMENT_MODES)
     existing_lower = {m.lower() for m in available_modes}
-    for r in mode_rows:
+    for r in sorted(mode_rows, key=lambda row: (row["payment_mode"] or "").lower()):
         pm = (r["payment_mode"] or "").strip()
         if pm and pm.lower() not in existing_lower:
             available_modes.append(pm)
