@@ -2790,7 +2790,16 @@ def api_export_credit_card_drilldown(
 class VendorBillRequest(BaseModel):
     date: str
     payment_mode: str
-    amount: float
+    amount: Optional[float] = 0.0
+    category: Optional[str] = ""
+    ledger: Optional[str] = ""
+    supplier: Optional[str] = ""
+    invoice_no: Optional[str] = ""
+    invoice_date: Optional[str] = ""
+    purpose: Optional[str] = ""
+    subtotal: Optional[float] = None
+    cgst_9: Optional[float] = None
+    sgst_9: Optional[float] = None
     vendor_name: Optional[str] = ""
     description: Optional[str] = ""
     attachment: Optional[Dict[str, Any]] = None

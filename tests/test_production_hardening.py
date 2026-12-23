@@ -835,3 +835,37 @@ class ProductionHardeningTests(unittest.TestCase):
         )
         self.assertEqual(self.client.delete(f"/api/vendor-bills/{b2_id}").status_code, 200)
         self.assertEqual(self.client.get("/api/vendor-bills").json()["pagination"]["total"], 1)
+
+        # Structured invoice fields + auto-calculated GST total (matches screenshot example)
+        inv = self.client.post(
+            "/api/vendor-bills",
+            json={
+                "date": "2026-12-21",
+                "payment_mode": "Bank Transfer",
+                "category": "Business Expense",
+                "ledger": "WhatsApp Bulk SMS / Marketing Expense",
+                "supplier": "VSN Groups",
+                "invoice_no": "VSN1510",
+                "invoice_date": "2026-12-21",
+                "purpose": "Bulk Virtual WhatsApp Service",
+                "subtotal": 432000,
+                "cgst_9": 38880,
+                "sgst_9": 38880,
+            },
+        )
+        self.assertEqual(inv.status_code, 200)
+        inv_json = inv.json()
+        self.assertEqual(inv_json["category"], "Business Expense")
+        self.assertEqual(inv_json["supplier"], "VSN Groups")
+        self.assertEqual(inv_json["invoice_no"], "VSN1510")
+        self.assertEqual(inv_json["subtotal"], 432000.0)
+        self.assertEqual(inv_json["cgst_9"], 38880.0)
+        self.assertEqual(inv_json["sgst_9"], 38880.0)
+        self.assertEqual(inv_json["total"], 509760.0)
+        self.assertEqual(inv_json["amount"], 509760.0)
+
+        # Search by invoice_no returns the invoice
+        srch = self.client.get("/api/vendor-bills?search=VSN1510")
+        self.assertEqual(srch.status_code, 200)
+        self.assertEqual(len(srch.json()["bills"]), 1)
+        self.assertEqual(srch.json()["bills"][0]["total"], 509760.0)

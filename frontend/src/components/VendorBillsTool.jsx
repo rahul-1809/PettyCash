@@ -62,6 +62,7 @@ export default function VendorBillsTool({ readOnly = false }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBill, setEditingBill] = useState(null);
   const [useCustomMode, setUseCustomMode] = useState(false);
+  const [autoGst, setAutoGst] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingZip, setIsExportingZip] = useState(false);
@@ -71,12 +72,26 @@ export default function VendorBillsTool({ readOnly = false }) {
   const initialForm = {
     date: new Date().toISOString().split('T')[0],
     payment_mode: 'UPI',
-    amount: '',
-    vendor_name: '',
-    description: '',
+    category: '',
+    ledger: '',
+    supplier: '',
+    invoice_no: '',
+    invoice_date: '',
+    purpose: '',
+    subtotal: '',
+    cgst_9: '',
+    sgst_9: '',
     attachment: null,
   };
   const [formState, setFormState] = useState(initialForm);
+
+  const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+  const computedTotal = useMemo(() => {
+    const sub = parseFloat(formState.subtotal) || 0;
+    const cgst = parseFloat(formState.cgst_9) || 0;
+    const sgst = parseFloat(formState.sgst_9) || 0;
+    return round2(sub + cgst + sgst);
+  }, [formState.subtotal, formState.cgst_9, formState.sgst_9]);
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
@@ -134,8 +149,12 @@ export default function VendorBillsTool({ readOnly = false }) {
     const q = searchTerm.trim().toLowerCase();
     if (!q) return bills;
     return bills.filter((b) =>
-      String(b.vendor_name || '').toLowerCase().includes(q) ||
-      String(b.description || '').toLowerCase().includes(q) ||
+      String(b.category || '').toLowerCase().includes(q) ||
+      String(b.ledger || '').toLowerCase().includes(q) ||
+      String(b.supplier || b.vendor_name || '').toLowerCase().includes(q) ||
+      String(b.invoice_no || '').toLowerCase().includes(q) ||
+      String(b.invoice_date || '').toLowerCase().includes(q) ||
+      String(b.purpose || b.description || '').toLowerCase().includes(q) ||
       String(b.payment_mode || '').toLowerCase().includes(q) ||
       String(b.date || '').toLowerCase().includes(q)
     );
@@ -158,10 +177,12 @@ export default function VendorBillsTool({ readOnly = false }) {
   const openAddModal = () => {
     setEditingBill(null);
     setUseCustomMode(false);
+    setAutoGst(true);
     setFormState({
       ...initialForm,
       payment_mode: selectedMode !== 'ALL' ? selectedMode : 'UPI',
     });
+    if (attachmentInputRef.current) attachmentInputRef.current.value = '';
     setIsModalOpen(true);
   };
 
@@ -171,14 +192,26 @@ export default function VendorBillsTool({ readOnly = false }) {
       (m) => m.toLowerCase() === String(bill.payment_mode || '').toLowerCase()
     );
     setUseCustomMode(!modeKnown && Boolean(bill.payment_mode));
+    const subVal = bill.subtotal ?? bill.amount ?? '';
+    const cgstVal = bill.cgst_9 ?? 0;
+    const sgstVal = bill.sgst_9 ?? 0;
+    const expectedTax = subVal !== '' ? round2(Number(subVal) * 0.09) : 0;
+    setAutoGst(Number(cgstVal) === expectedTax && Number(sgstVal) === expectedTax);
     setFormState({
       date: bill.date || new Date().toISOString().split('T')[0],
       payment_mode: bill.payment_mode || 'UPI',
-      amount: String(bill.amount ?? ''),
-      vendor_name: bill.vendor_name || '',
-      description: bill.description || '',
+      category: bill.category || '',
+      ledger: bill.ledger || '',
+      supplier: bill.supplier || bill.vendor_name || '',
+      invoice_no: bill.invoice_no || '',
+      invoice_date: bill.invoice_date || '',
+      purpose: bill.purpose || bill.description || '',
+      subtotal: subVal !== '' ? String(subVal) : '',
+      cgst_9: String(cgstVal),
+      sgst_9: String(sgstVal),
       attachment: bill.attachment || null,
     });
+    if (attachmentInputRef.current) attachmentInputRef.current.value = '';
     setIsModalOpen(true);
   };
 
@@ -187,9 +220,27 @@ export default function VendorBillsTool({ readOnly = false }) {
     setEditingBill(null);
   };
 
+  const handleSubtotalChange = (raw) => {
+    if (!autoGst || raw === '' || isNaN(parseFloat(raw))) {
+      setFormState((s) => ({ ...s, subtotal: raw }));
+      return;
+    }
+    const tax = round2(parseFloat(raw) * 0.09);
+    setFormState((s) => ({
+      ...s,
+      subtotal: raw,
+      cgst_9: String(tax),
+      sgst_9: String(tax),
+    }));
+  };
+
   const handleSave = async (e) => {
     e.preventDefault();
-    const amt = parseFloat(formState.amount);
+    const sub = parseFloat(formState.subtotal) || 0;
+    const cgst = parseFloat(formState.cgst_9) || 0;
+    const sgst = parseFloat(formState.sgst_9) || 0;
+    const total = round2(sub + cgst + sgst);
+
     if (!formState.date) {
       showToast('Date is required.', 'error');
       return;
@@ -198,17 +249,30 @@ export default function VendorBillsTool({ readOnly = false }) {
       showToast('Mode of transaction is required.', 'error');
       return;
     }
-    if (isNaN(amt) || amt <= 0) {
-      showToast('Amount must be greater than zero.', 'error');
+    if (sub < 0 || cgst < 0 || sgst < 0) {
+      showToast('Subtotal, CGST, and SGST cannot be negative.', 'error');
+      return;
+    }
+    if (total <= 0) {
+      showToast('Total amount must be greater than zero.', 'error');
       return;
     }
 
     const payload = {
       date: formState.date,
       payment_mode: formState.payment_mode.trim(),
-      amount: amt,
-      vendor_name: formState.vendor_name.trim(),
-      description: formState.description.trim(),
+      category: formState.category.trim(),
+      ledger: formState.ledger.trim(),
+      supplier: formState.supplier.trim(),
+      invoice_no: formState.invoice_no.trim(),
+      invoice_date: formState.invoice_date,
+      purpose: formState.purpose.trim(),
+      vendor_name: formState.supplier.trim(),
+      description: formState.purpose.trim(),
+      subtotal: sub,
+      cgst_9: cgst,
+      sgst_9: sgst,
+      amount: total,
       attachment: formState.attachment,
     };
 
@@ -508,50 +572,78 @@ export default function VendorBillsTool({ readOnly = false }) {
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-slate-900/90 text-slate-400 uppercase tracking-wider text-[10px] border-b border-slate-800">
-                <th className="py-3 px-4">Date</th>
-                <th className="py-3 px-4">Mode of Transaction</th>
-                <th className="py-3 px-4 text-right">Amount</th>
-                <th className="py-3 px-4">Vendor Name</th>
-                <th className="py-3 px-4 min-w-[200px]">Description</th>
-                <th className="py-3 px-4 text-center">File</th>
-                {!readOnly && <th className="py-3 px-4 text-right">Actions</th>}
+              <tr className="bg-slate-900/90 text-slate-400 uppercase tracking-wider text-[10px] border-b border-slate-800 whitespace-nowrap">
+                <th className="py-3 px-3">Date</th>
+                <th className="py-3 px-3">Mode</th>
+                <th className="py-3 px-3">Category</th>
+                <th className="py-3 px-3">Ledger</th>
+                <th className="py-3 px-3">Supplier</th>
+                <th className="py-3 px-3">Invoice No.</th>
+                <th className="py-3 px-3">Invoice Date</th>
+                <th className="py-3 px-3 min-w-[180px]">Purpose</th>
+                <th className="py-3 px-3 text-right">Subtotal</th>
+                <th className="py-3 px-3 text-right">CGST 9%</th>
+                <th className="py-3 px-3 text-right">SGST 9%</th>
+                <th className="py-3 px-3 text-right">Total</th>
+                <th className="py-3 px-3 text-center">File</th>
+                {!readOnly && <th className="py-3 px-3 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {loading ? (
                 <tr>
-                  <td colSpan={readOnly ? 6 : 7} className="py-12 text-center text-slate-400">
+                  <td colSpan={readOnly ? 13 : 14} className="py-12 text-center text-slate-400">
                     Loading vendor bills…
                   </td>
                 </tr>
               ) : paginatedBills.length === 0 ? (
                 <tr>
-                  <td colSpan={readOnly ? 6 : 7} className="py-12 text-center text-slate-500">
+                  <td colSpan={readOnly ? 13 : 14} className="py-12 text-center text-slate-500">
                     No vendor bills found.
                   </td>
                 </tr>
               ) : (
                 paginatedBills.map((bill) => (
                   <tr key={bill.id} className="hover:bg-slate-900/50 transition-colors">
-                    <td className="py-2.5 px-4 whitespace-nowrap text-slate-300 font-mono text-[11px]">
+                    <td className="py-2.5 px-3 whitespace-nowrap text-slate-300 font-mono text-[11px]">
                       {bill.date}
                     </td>
-                    <td className="py-2.5 px-4 whitespace-nowrap">
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-800/60 text-[11px] font-medium">
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-800/60 text-[11px] font-medium">
                         {bill.payment_mode}
                       </span>
                     </td>
-                    <td className="py-2.5 px-4 text-right whitespace-nowrap font-mono font-semibold text-amber-400">
-                      {formatCurrency(bill.amount)}
+                    <td className="py-2.5 px-3 whitespace-nowrap text-slate-300">
+                      {bill.category || '—'}
                     </td>
-                    <td className="py-2.5 px-4 whitespace-nowrap text-slate-200 font-medium">
-                      {bill.vendor_name || '—'}
+                    <td className="py-2.5 px-3 text-slate-300 max-w-[180px] truncate" title={bill.ledger || ''}>
+                      {bill.ledger || '—'}
                     </td>
-                    <td className="py-2.5 px-4 text-slate-400 max-w-[280px] truncate" title={bill.description || ''}>
-                      {bill.description || '—'}
+                    <td className="py-2.5 px-3 whitespace-nowrap text-slate-200 font-medium">
+                      {bill.supplier || bill.vendor_name || '—'}
                     </td>
-                    <td className="py-2.5 px-4 text-center">
+                    <td className="py-2.5 px-3 whitespace-nowrap font-mono text-[11px] text-sky-300">
+                      {bill.invoice_no || '—'}
+                    </td>
+                    <td className="py-2.5 px-3 whitespace-nowrap font-mono text-[11px] text-slate-300">
+                      {bill.invoice_date || '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-400 max-w-[220px] truncate" title={bill.purpose || bill.description || ''}>
+                      {bill.purpose || bill.description || '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right whitespace-nowrap font-mono text-slate-300">
+                      {formatCurrency(bill.subtotal ?? bill.amount)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right whitespace-nowrap font-mono text-slate-400">
+                      {formatCurrency(bill.cgst_9 ?? 0)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right whitespace-nowrap font-mono text-slate-400">
+                      {formatCurrency(bill.sgst_9 ?? 0)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right whitespace-nowrap font-mono font-semibold text-amber-400">
+                      {formatCurrency(bill.total ?? bill.amount)}
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
                       {bill.attachment ? (
                         <button
                           type="button"
@@ -573,7 +665,7 @@ export default function VendorBillsTool({ readOnly = false }) {
                       )}
                     </td>
                     {!readOnly && (
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
@@ -618,7 +710,7 @@ export default function VendorBillsTool({ readOnly = false }) {
           isOpen={isModalOpen}
           onClose={closeModal}
           title={editingBill ? 'Edit Vendor Bill' : 'Add Vendor Bill'}
-          maxWidth="max-w-lg"
+          maxWidth="max-w-2xl"
         >
           <form onSubmit={handleSave} className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -633,88 +725,197 @@ export default function VendorBillsTool({ readOnly = false }) {
                 />
               </div>
               <div>
-                <label className="block text-slate-300 font-medium mb-1">Amount (₹) *</label>
+                <label className="block text-slate-300 font-medium mb-1">Mode of Transaction *</label>
+                {!useCustomMode ? (
+                  <select
+                    value={formState.payment_mode}
+                    onChange={(e) => {
+                      if (e.target.value === CUSTOM_MODE_VALUE) {
+                        setUseCustomMode(true);
+                        setFormState((s) => ({ ...s, payment_mode: '' }));
+                      } else {
+                        setFormState((s) => ({ ...s, payment_mode: e.target.value }));
+                      }
+                    }}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-emerald-500"
+                    required
+                  >
+                    {availableModes.map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                    <option value={CUSTOM_MODE_VALUE}>+ Custom mode…</option>
+                  </select>
+                ) : (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      required
+                      placeholder="Enter mode (e.g. NEFT, Wallet)"
+                      value={formState.payment_mode}
+                      onChange={(e) => setFormState((s) => ({ ...s, payment_mode: e.target.value }))}
+                      className="flex-1 px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-emerald-500"
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUseCustomMode(false);
+                        setFormState((s) => ({ ...s, payment_mode: 'UPI' }));
+                      }}
+                      className="px-3 py-2 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                    >
+                      List
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-slate-300 font-medium mb-1">Category</label>
                 <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  required
-                  placeholder="0.00"
-                  value={formState.amount}
-                  onChange={(e) => setFormState((s) => ({ ...s, amount: e.target.value }))}
+                  type="text"
+                  maxLength={120}
+                  placeholder="e.g. Business Expense"
+                  value={formState.category}
+                  onChange={(e) => setFormState((s) => ({ ...s, category: e.target.value }))}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-300 font-medium mb-1">Ledger</label>
+                <input
+                  type="text"
+                  maxLength={180}
+                  placeholder="e.g. WhatsApp Bulk SMS / Marketing Expense"
+                  value={formState.ledger}
+                  onChange={(e) => setFormState((s) => ({ ...s, ledger: e.target.value }))}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-slate-300 font-medium mb-1">Supplier</label>
+                <input
+                  type="text"
+                  maxLength={150}
+                  placeholder="e.g. VSN Groups"
+                  value={formState.supplier}
+                  onChange={(e) => setFormState((s) => ({ ...s, supplier: e.target.value }))}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-300 font-medium mb-1">Invoice No.</label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  placeholder="e.g. VSN1510"
+                  value={formState.invoice_no}
+                  onChange={(e) => setFormState((s) => ({ ...s, invoice_no: e.target.value }))}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-300 font-medium mb-1">Invoice Date</label>
+                <input
+                  type="date"
+                  value={formState.invoice_date}
+                  onChange={(e) => setFormState((s) => ({ ...s, invoice_date: e.target.value }))}
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-emerald-500"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-slate-300 font-medium mb-1">Mode of Transaction *</label>
-              {!useCustomMode ? (
-                <select
-                  value={formState.payment_mode}
-                  onChange={(e) => {
-                    if (e.target.value === CUSTOM_MODE_VALUE) {
-                      setUseCustomMode(true);
-                      setFormState((s) => ({ ...s, payment_mode: '' }));
-                    } else {
-                      setFormState((s) => ({ ...s, payment_mode: e.target.value }));
-                    }
-                  }}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-emerald-500"
-                  required
-                >
-                  {availableModes.map((m) => (
-                    <option key={m} value={m}>{m}</option>
-                  ))}
-                  <option value={CUSTOM_MODE_VALUE}>+ Custom mode…</option>
-                </select>
-              ) : (
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    required
-                    placeholder="Enter mode (e.g. NEFT, Wallet)"
-                    value={formState.payment_mode}
-                    onChange={(e) => setFormState((s) => ({ ...s, payment_mode: e.target.value }))}
-                    className="flex-1 px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-emerald-500"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUseCustomMode(false);
-                      setFormState((s) => ({ ...s, payment_mode: 'UPI' }));
-                    }}
-                    className="px-3 py-2 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
-                  >
-                    List
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-slate-300 font-medium mb-1">Vendor Name (Optional)</label>
-              <input
-                type="text"
-                maxLength={150}
-                placeholder="e.g. ABC Suppliers"
-                value={formState.vendor_name}
-                onChange={(e) => setFormState((s) => ({ ...s, vendor_name: e.target.value }))}
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-slate-300 font-medium mb-1">Description / Notes (Optional)</label>
+              <label className="block text-slate-300 font-medium mb-1">Purpose</label>
               <textarea
                 rows={2}
                 maxLength={1000}
-                placeholder="Bill reference or remarks…"
-                value={formState.description}
-                onChange={(e) => setFormState((s) => ({ ...s, description: e.target.value }))}
+                placeholder="e.g. Bulk Virtual WhatsApp Service"
+                value={formState.purpose}
+                onChange={(e) => setFormState((s) => ({ ...s, purpose: e.target.value }))}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-md text-slate-100 focus:outline-none focus:border-emerald-500"
               />
+            </div>
+
+            {/* GST & Auto-calculated Total */}
+            <div className="p-3.5 rounded-lg bg-slate-950/80 border border-slate-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Amount & GST Breakdown
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoGst}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setAutoGst(checked);
+                      if (checked && formState.subtotal !== '' && !isNaN(parseFloat(formState.subtotal))) {
+                        const tax = round2(parseFloat(formState.subtotal) * 0.09);
+                        setFormState((s) => ({ ...s, cgst_9: String(tax), sgst_9: String(tax) }));
+                      }
+                    }}
+                    className="accent-emerald-500"
+                  />
+                  Auto-calc 9% CGST & SGST
+                </label>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1">Subtotal (₹) *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    placeholder="0.00"
+                    value={formState.subtotal}
+                    onChange={(e) => handleSubtotalChange(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-md text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1">CGST 9% (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={formState.cgst_9}
+                    onChange={(e) => {
+                      setAutoGst(false);
+                      setFormState((s) => ({ ...s, cgst_9: e.target.value }));
+                    }}
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-md text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1">SGST 9% (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={formState.sgst_9}
+                    onChange={(e) => {
+                      setAutoGst(false);
+                      setFormState((s) => ({ ...s, sgst_9: e.target.value }));
+                    }}
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-md text-slate-100 font-mono focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-emerald-400 font-semibold mb-1">Total (Auto)</label>
+                  <div className="w-full px-3 py-2 bg-emerald-950/40 border border-emerald-800/60 rounded-md text-emerald-300 font-mono font-bold">
+                    {formatCurrency(computedTotal)}
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div>

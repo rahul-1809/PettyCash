@@ -59,6 +59,34 @@ def _resolve_month_bounds(
     return (start_date or "").strip(), (end_date or "").strip()
 
 
+def _compute_totals(data: Dict[str, Any]) -> tuple[float, float, float, float]:
+    """Return (subtotal, cgst_9, sgst_9, total) with backwards compatibility for amount-only payloads."""
+    raw_sub = data.get("subtotal")
+    raw_cgst = data.get("cgst_9")
+    raw_sgst = data.get("sgst_9")
+    raw_amt = data.get("amount")
+
+    has_breakdown = any(v is not None and v != "" for v in (raw_sub, raw_cgst, raw_sgst))
+    if has_breakdown:
+        subtotal = round(float(raw_sub or 0), 2)
+        cgst_9 = round(float(raw_cgst or 0), 2)
+        sgst_9 = round(float(raw_sgst or 0), 2)
+        if subtotal == 0 and cgst_9 == 0 and sgst_9 == 0 and raw_amt:
+            subtotal = round(float(raw_amt), 2)
+        total = round(subtotal + cgst_9 + sgst_9, 2)
+    else:
+        total = round(float(raw_amt or 0), 2)
+        subtotal = total
+        cgst_9 = 0.0
+        sgst_9 = 0.0
+
+    if subtotal < 0 or cgst_9 < 0 or sgst_9 < 0:
+        raise ValueError("Subtotal, CGST, and SGST cannot be negative.")
+    if total <= 0:
+        raise ValueError("Total amount must be greater than zero.")
+    return subtotal, cgst_9, sgst_9, total
+
+
 def _row_to_bill(row: Any) -> Dict[str, Any]:
     attachment = None
     raw_att = row["attachment_json"]
@@ -67,11 +95,29 @@ def _row_to_bill(row: Any) -> Dict[str, Any]:
             attachment = json.loads(raw_att)
         except (TypeError, ValueError):
             attachment = None
+    keys = set(row.keys()) if hasattr(row, "keys") else set()
+    amt = round(float(row["amount"] or 0), 2)
+    subtotal = round(float(row["subtotal"] or 0), 2) if "subtotal" in keys else amt
+    cgst_9 = round(float(row["cgst_9"] or 0), 2) if "cgst_9" in keys else 0.0
+    sgst_9 = round(float(row["sgst_9"] or 0), 2) if "sgst_9" in keys else 0.0
+    if subtotal == 0 and cgst_9 == 0 and sgst_9 == 0 and amt > 0:
+        subtotal = amt
+    total = round(subtotal + cgst_9 + sgst_9, 2) if (subtotal or cgst_9 or sgst_9) else amt
     return {
         "id": row["id"],
         "date": row["bill_date"],
         "payment_mode": row["payment_mode"] or "",
-        "amount": round(float(row["amount"] or 0), 2),
+        "amount": total,
+        "total": total,
+        "category": (row["category"] or "") if "category" in keys else "",
+        "ledger": (row["ledger"] or "") if "ledger" in keys else "",
+        "supplier": (row["supplier"] or "") if "supplier" in keys else "",
+        "invoice_no": (row["invoice_no"] or "") if "invoice_no" in keys else "",
+        "invoice_date": (row["invoice_date"] or "") if "invoice_date" in keys else "",
+        "purpose": (row["purpose"] or "") if "purpose" in keys else "",
+        "subtotal": subtotal,
+        "cgst_9": cgst_9,
+        "sgst_9": sgst_9,
         "vendor_name": row["vendor_name"] or "",
         "description": row["description"] or "",
         "attachment": attachment,
@@ -121,9 +167,12 @@ def list_vendor_bills(
     if norm_search:
         like = f"%{norm_search}%"
         where_clauses.append(
-            f"(LOWER(vendor_name) LIKE LOWER({marker}) OR LOWER(description) LIKE LOWER({marker}) OR LOWER(payment_mode) LIKE LOWER({marker}))"
+            f"(LOWER(vendor_name) LIKE LOWER({marker}) OR LOWER(description) LIKE LOWER({marker}) "
+            f"OR LOWER(payment_mode) LIKE LOWER({marker}) OR LOWER(supplier) LIKE LOWER({marker}) "
+            f"OR LOWER(invoice_no) LIKE LOWER({marker}) OR LOWER(category) LIKE LOWER({marker}) "
+            f"OR LOWER(ledger) LIKE LOWER({marker}) OR LOWER(purpose) LIKE LOWER({marker}))"
         )
-        params.extend([like, like, like])
+        params.extend([like] * 8)
 
     where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
 
@@ -192,12 +241,16 @@ def create_vendor_bill(data: Dict[str, Any], actor_id: str) -> Dict[str, Any]:
         raise ValueError("Date is required.")
     if not payment_mode:
         raise ValueError("Mode of transaction is required.")
-    amount = round(float(data.get("amount") or 0), 2)
-    if amount <= 0:
-        raise ValueError("Amount must be greater than zero.")
+    subtotal, cgst_9, sgst_9, total = _compute_totals(data)
 
-    vendor_name = (data.get("vendor_name") or "").strip()
-    description = (data.get("description") or "").strip()
+    category = (data.get("category") or "").strip()
+    ledger = (data.get("ledger") or "").strip()
+    supplier = (data.get("supplier") or "").strip()
+    invoice_no = (data.get("invoice_no") or "").strip()
+    invoice_date = (data.get("invoice_date") or "").strip()
+    purpose = (data.get("purpose") or "").strip()
+    vendor_name = (data.get("vendor_name") or "").strip() or supplier
+    description = (data.get("description") or "").strip() or purpose
     attachment_json = json.dumps(data["attachment"]) if data.get("attachment") else None
 
     bill_id = f"vb_{secrets.token_hex(10)}"
@@ -209,9 +262,13 @@ def create_vendor_bill(data: Dict[str, Any], actor_id: str) -> Dict[str, Any]:
             f"""
             INSERT INTO vendor_bills (
                 id, bill_date, payment_mode, amount, vendor_name, description,
+                category, ledger, supplier, invoice_no, invoice_date, purpose,
+                subtotal, cgst_9, sgst_9,
                 attachment_json, created_by, created_at, updated_at
             ) VALUES (
                 {marker}, {marker}, {marker}, {marker}, {marker}, {marker},
+                {marker}, {marker}, {marker}, {marker}, {marker}, {marker},
+                {marker}, {marker}, {marker},
                 {marker}, {marker}, {marker}, {marker}
             )
             """,
@@ -219,9 +276,18 @@ def create_vendor_bill(data: Dict[str, Any], actor_id: str) -> Dict[str, Any]:
                 bill_id,
                 bill_date,
                 payment_mode,
-                amount,
+                total,
                 vendor_name,
                 description,
+                category,
+                ledger,
+                supplier,
+                invoice_no,
+                invoice_date,
+                purpose,
+                subtotal,
+                cgst_9,
+                sgst_9,
                 attachment_json,
                 actor_id,
                 timestamp,
@@ -245,9 +311,16 @@ def update_vendor_bill(bill_id: str, data: Dict[str, Any]) -> Optional[Dict[str,
         raise ValueError("Date is required.")
     if not payment_mode:
         raise ValueError("Mode of transaction is required.")
-    amount = round(float(data.get("amount") or 0), 2)
-    if amount <= 0:
-        raise ValueError("Amount must be greater than zero.")
+    subtotal, cgst_9, sgst_9, total = _compute_totals(data)
+
+    category = (data.get("category") or "").strip()
+    ledger = (data.get("ledger") or "").strip()
+    supplier = (data.get("supplier") or "").strip()
+    invoice_no = (data.get("invoice_no") or "").strip()
+    invoice_date = (data.get("invoice_date") or "").strip()
+    purpose = (data.get("purpose") or "").strip()
+    vendor_name = (data.get("vendor_name") or "").strip() or supplier
+    description = (data.get("description") or "").strip() or purpose
 
     marker = _marker()
     timestamp = database.now_iso()
@@ -274,6 +347,15 @@ def update_vendor_bill(bill_id: str, data: Dict[str, Any]) -> Optional[Dict[str,
                 amount = {marker},
                 vendor_name = {marker},
                 description = {marker},
+                category = {marker},
+                ledger = {marker},
+                supplier = {marker},
+                invoice_no = {marker},
+                invoice_date = {marker},
+                purpose = {marker},
+                subtotal = {marker},
+                cgst_9 = {marker},
+                sgst_9 = {marker},
                 attachment_json = {marker},
                 updated_at = {marker}
             WHERE id = {marker}
@@ -281,9 +363,18 @@ def update_vendor_bill(bill_id: str, data: Dict[str, Any]) -> Optional[Dict[str,
             (
                 bill_date,
                 payment_mode,
-                amount,
-                (data.get("vendor_name") or "").strip(),
-                (data.get("description") or "").strip(),
+                total,
+                vendor_name,
+                description,
+                category,
+                ledger,
+                supplier,
+                invoice_no,
+                invoice_date,
+                purpose,
+                subtotal,
+                cgst_9,
+                sgst_9,
                 attachment_json,
                 timestamp,
                 bill_id,
@@ -337,54 +428,82 @@ def generate_vendor_bills_excel(
     title_text = "Vendor Bills Report"
     if start_date or end_date:
         title_text += f" ({start_date or 'Beginning'} to {end_date or 'Present'})"
-    ws.merge_cells("A1:F1")
+    ws.merge_cells("A1:M1")
     ws["A1"] = title_text
     ws["A1"].font = Font(bold=True, size=14, color="0F172A")
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
     ws.row_dimensions[1].height = 26
 
-    headers = ["Date", "Mode of Transaction", "Amount (INR)", "Vendor Name", "Description", "Attachment"]
+    headers = [
+        "Date",
+        "Mode of Transaction",
+        "Category",
+        "Ledger",
+        "Supplier",
+        "Invoice No.",
+        "Invoice Date",
+        "Purpose",
+        "Subtotal (INR)",
+        "CGST 9% (INR)",
+        "SGST 9% (INR)",
+        "Total (INR)",
+        "Attachment",
+    ]
+    numeric_cols = {9, 10, 11, 12}
     for col_idx, h in enumerate(headers, start=1):
         cell = ws.cell(row=3, column=col_idx, value=h)
         cell.fill = header_fill
         cell.font = header_font
         cell.alignment = Alignment(
-            horizontal="right" if col_idx == 3 else "left",
+            horizontal="right" if col_idx in numeric_cols else "left",
             vertical="center",
         )
     ws.row_dimensions[3].height = 22
 
+    total_sub = 0.0
+    total_cgst = 0.0
+    total_sgst = 0.0
     total_amount = 0.0
     for bill_idx, b in enumerate(bills):
         row_idx = bill_idx + 4
-        amt = round(float(b.get("amount") or 0), 2)
+        amt = round(float(b.get("total") or b.get("amount") or 0), 2)
+        sub = round(float(b.get("subtotal") or amt), 2)
+        cgst = round(float(b.get("cgst_9") or 0), 2)
+        sgst = round(float(b.get("sgst_9") or 0), 2)
+        total_sub += sub
+        total_cgst += cgst
+        total_sgst += sgst
         total_amount += amt
+
         ws.cell(row=row_idx, column=1, value=str(b.get("date") or ""))
         ws.cell(row=row_idx, column=2, value=str(b.get("payment_mode") or ""))
-        amt_cell = ws.cell(row=row_idx, column=3, value=amt)
-        amt_cell.number_format = "#,##0.00"
-        amt_cell.alignment = Alignment(horizontal="right")
-        ws.cell(row=row_idx, column=4, value=str(b.get("vendor_name") or ""))
-        ws.cell(row=row_idx, column=5, value=str(b.get("description") or ""))
+        ws.cell(row=row_idx, column=3, value=str(b.get("category") or ""))
+        ws.cell(row=row_idx, column=4, value=str(b.get("ledger") or ""))
+        ws.cell(row=row_idx, column=5, value=str(b.get("supplier") or b.get("vendor_name") or ""))
+        ws.cell(row=row_idx, column=6, value=str(b.get("invoice_no") or ""))
+        ws.cell(row=row_idx, column=7, value=str(b.get("invoice_date") or ""))
+        ws.cell(row=row_idx, column=8, value=str(b.get("purpose") or b.get("description") or ""))
+        for col_idx, val in ((9, sub), (10, cgst), (11, sgst), (12, amt)):
+            c = ws.cell(row=row_idx, column=col_idx, value=val)
+            c.number_format = "#,##0.00"
+            c.alignment = Alignment(horizontal="right")
         att = b.get("attachment")
-        att_cell = ws.cell(row=row_idx, column=6, value=att.get("name", "") if isinstance(att, dict) else "")
+        att_cell = ws.cell(row=row_idx, column=13, value=att.get("name", "") if isinstance(att, dict) else "")
         if hyperlink_map and bill_idx in hyperlink_map:
             att_cell.hyperlink = hyperlink_map[bill_idx]
             att_cell.font = link_font
 
     total_row = len(bills) + 4
-    ws.cell(row=total_row, column=1, value="TOTAL").font = total_font
-    ws.cell(row=total_row, column=1).fill = total_fill
-    ws.cell(row=total_row, column=2).fill = total_fill
-    tot_cell = ws.cell(row=total_row, column=3, value=round(total_amount, 2))
-    tot_cell.font = total_font
-    tot_cell.fill = total_fill
-    tot_cell.number_format = "#,##0.00"
-    tot_cell.alignment = Alignment(horizontal="right")
-    for col_idx in (4, 5, 6):
+    for col_idx in range(1, 14):
         ws.cell(row=total_row, column=col_idx).fill = total_fill
+    ws.cell(row=total_row, column=1, value="TOTAL").font = total_font
+    for col_idx, val in ((9, total_sub), (10, total_cgst), (11, total_sgst), (12, total_amount)):
+        c = ws.cell(row=total_row, column=col_idx, value=round(val, 2))
+        c.font = total_font
+        c.number_format = "#,##0.00"
+        c.alignment = Alignment(horizontal="right")
 
-    col_widths = [14, 22, 16, 26, 40, 28]
+    col_widths = [13, 20, 18, 30, 22, 14, 13, 30, 15, 14, 14, 16, 26]
     for col_idx, width in enumerate(col_widths, start=1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = width
 
