@@ -286,6 +286,7 @@ def get_monthly_report_data(
                    cr.category_name AS receipt_category,
                    cr.approved_by_name AS cr_approved_by_name,
                    cr.requested_by_name AS cr_requested_by_name,
+                   cr.attachment_json AS cr_attachment_json,
                    cr_p.name AS cr_project_name, cr_l.name AS cr_ledger_name,
                    cr_u.username AS cr_creator_username
             FROM ledger_entries l
@@ -414,8 +415,16 @@ def get_monthly_report_data(
                     requested_by = r["cr_requested_by_name"] or "Company"
                     cat_name = r["receipt_category"] or "Cash replenishment"
                     proj_name = r["cr_project_name"] or "Petty Cash HQ"
+                    receipt_attachment = None
+                    raw_att = r["cr_attachment_json"]
+                    if raw_att:
+                        import json as _json
+                        try:
+                            receipt_attachment = _json.loads(raw_att)
+                        except (TypeError, ValueError):
+                            receipt_attachment = None
                     supportings_list = []
-                    primary_file = None
+                    primary_file = receipt_attachment.get("name", "") if isinstance(receipt_attachment, dict) else None
                     notes = ""
 
                     # Accumulate breakdowns for receipts
@@ -459,7 +468,8 @@ def get_monthly_report_data(
                     "project": proj_name,
                     "supportings": primary_file,
                     "all_supportings": supportings_list,
-                    "supporting_count": len(supportings_list),
+                    "supporting_count": len(supportings_list) + (1 if (r["entry_type"] == "RECEIPT" and receipt_attachment) else 0),
+                    "attachment": receipt_attachment if r["entry_type"] == "RECEIPT" else None,
                     "voucher_status": (
                         "Posted (Voucher Attached)"
                         if len(supportings_list) > 0
@@ -695,6 +705,8 @@ def update_report_entry(
     notes: Optional[str] = None,
     approved_by: Optional[str] = None,
     requested_by: Optional[str] = None,
+    attachment: Optional[Dict[str, Any]] = None,
+    remove_attachment: bool = False,
 ) -> Dict[str, Any]:
     """Allow Finance to edit a posted report row and reconcile vault balance by any amount difference."""
     try:
@@ -789,8 +801,9 @@ def update_report_entry(
                     (clean_date, str(new_amt), clean_desc, clean_notes, final_cat, final_proj, final_ledg, final_approved, final_requested, timestamp, le["request_id"]),
                 )
             elif le.get("company_receipt_id"):
+                import json as _json
                 rc_row = connection.execute(
-                    f"SELECT project_id, ledger_id, category_name, approved_by_name, requested_by_name FROM company_receipts WHERE id = {marker}",
+                    f"SELECT project_id, ledger_id, category_name, approved_by_name, requested_by_name, attachment_json FROM company_receipts WHERE id = {marker}",
                     (le["company_receipt_id"],),
                 ).fetchone()
                 final_proj = proj_id or (rc_row["project_id"] if rc_row else None)
@@ -798,15 +811,22 @@ def update_report_entry(
                 final_cat = clean_cat or (rc_row["category_name"] if rc_row else "Cash replenishment")
                 final_approved = (approved_by.strip() or None) if approved_by is not None else (rc_row["approved_by_name"] if rc_row else None)
                 final_requested = (requested_by.strip() or None) if requested_by is not None else (rc_row["requested_by_name"] if rc_row else None)
+                if remove_attachment:
+                    final_att_json = None
+                elif attachment is not None:
+                    final_att_json = _json.dumps(attachment)
+                else:
+                    final_att_json = rc_row["attachment_json"] if rc_row else None
                 connection.execute(
                     f"""
                     UPDATE company_receipts
                     SET amount = {marker}, receipt_date = {marker}, description = {marker},
                         category_name = {marker}, project_id = {marker}, ledger_id = {marker},
-                        approved_by_name = {marker}, requested_by_name = {marker}
+                        approved_by_name = {marker}, requested_by_name = {marker},
+                        attachment_json = {marker}
                     WHERE id = {marker}
                     """,
-                    (str(new_amt), clean_date, clean_desc, final_cat, final_proj, final_ledg, final_approved, final_requested, le["company_receipt_id"]),
+                    (str(new_amt), clean_date, clean_desc, final_cat, final_proj, final_ledg, final_approved, final_requested, final_att_json, le["company_receipt_id"]),
                 )
 
             record_audit_event(

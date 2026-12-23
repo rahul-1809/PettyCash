@@ -183,6 +183,7 @@ def upload_supporting_file(
     filename: str,
     content_type: str,
     content: bytes,
+    allow_any_requester: bool = False,
 ) -> dict:
     original_filename = _validate_file(filename, content_type, content)
     marker = database._placeholder()
@@ -207,7 +208,7 @@ def upload_supporting_file(
         ).fetchone()
         if not request:
             raise LookupError("Request not found.")
-        if request["requester_id"] != uploader_id:
+        if not allow_any_requester and request["requester_id"] != uploader_id:
             raise PermissionError("Only the requester can upload supporting files.")
         if request["status"] not in {"APPROVED", "SUPPORTING_UPLOADED", "POSTED"}:
             raise ValueError("Supporting files can only be uploaded after approval or posting.")

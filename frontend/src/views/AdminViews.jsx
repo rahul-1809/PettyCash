@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Users,
   FolderTree,
@@ -19,6 +19,7 @@ import {
   Unlock,
   Eye,
   FileText,
+  Paperclip,
   ExternalLink,
   RefreshCw,
   Search,
@@ -91,6 +92,9 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
   const [reportDrilldownData, setReportDrilldownData] = useState(null);
   const [editEntryModalOpen, setEditEntryModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState(null);
+  const [editSupportFile, setEditSupportFile] = useState(null);
+  const [editRemoveAttachment, setEditRemoveAttachment] = useState(false);
+  const editSupportInputRef = useRef(null);
 
   // Pagination states
   const [auditPage, setAuditPage] = useState(1);
@@ -862,6 +866,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
     const amt = tx.receipt ? Number(tx.receipt) : Number(tx.payment || 0);
     setEditingEntry({
       id: tx.id,
+      request_id: tx.request_id || null,
       effective_date: tx.date || '',
       amount: amt ? String(amt) : '',
       description: tx.description || tx.memo || '',
@@ -872,9 +877,26 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
       approved_by: tx.approved_by || '',
       requested_by: tx.requested_by || '',
       isReceipt: Boolean(tx.receipt),
+      attachment: tx.attachment || null,
+      all_supportings: tx.all_supportings || [],
     });
+    setEditSupportFile(null);
+    setEditRemoveAttachment(false);
+    if (editSupportInputRef.current) editSupportInputRef.current.value = '';
     setEditEntryModalOpen(true);
   };
+
+  const readFileAsAttachment = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({
+      name: file.name,
+      type: file.type || 'application/octet-stream',
+      size: file.size,
+      data: String(reader.result).split(',')[1] || '',
+    });
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
 
   const handleSaveReportEntry = async (e) => {
     e.preventDefault();
@@ -886,6 +908,11 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
     }
     try {
       setIsSubmitting(true);
+      let receiptAttachmentPayload = undefined;
+      if (editingEntry.isReceipt && editSupportFile) {
+        receiptAttachmentPayload = await readFileAsAttachment(editSupportFile);
+      }
+
       await api.updateReportEntry(editingEntry.id, {
         effective_date: editingEntry.effective_date,
         amount: amt,
@@ -896,7 +923,14 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
         notes: editingEntry.notes,
         approved_by: editingEntry.approved_by,
         requested_by: editingEntry.requested_by,
+        ...(editingEntry.isReceipt && receiptAttachmentPayload ? { attachment: receiptAttachmentPayload } : {}),
+        ...(editingEntry.isReceipt && editRemoveAttachment ? { remove_attachment: true } : {}),
       });
+
+      if (!editingEntry.isReceipt && editingEntry.request_id && editSupportFile) {
+        await api.uploadSupportingFile(editingEntry.request_id, editSupportFile);
+      }
+
       addToast({
         type: 'success',
         title: 'Entry Updated',
@@ -904,6 +938,9 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
       });
       setEditEntryModalOpen(false);
       setEditingEntry(null);
+      setEditSupportFile(null);
+      setEditRemoveAttachment(false);
+      if (editSupportInputRef.current) editSupportInputRef.current.value = '';
       api.clearCache();
       await loadData(true);
     } catch (err) {
@@ -2805,6 +2842,23 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                                 <FileText className="w-3.5 h-3.5" />
                                 {downloadingFileId === tx.all_supportings[0].id ? 'Loading...' : 'Voucher'}
                               </button>
+                            ) : tx.attachment ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const byteChars = atob(tx.attachment.data || '');
+                                  const bytes = new Uint8Array(byteChars.length);
+                                  for (let i = 0; i < byteChars.length; i++) bytes[i] = byteChars.charCodeAt(i);
+                                  const blob = new Blob([bytes], { type: tx.attachment.type || 'application/octet-stream' });
+                                  const url = URL.createObjectURL(blob);
+                                  window.open(url, '_blank', 'noopener,noreferrer');
+                                }}
+                                className="text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer font-medium"
+                                title={tx.attachment.name}
+                              >
+                                <Paperclip className="w-3.5 h-3.5" />
+                                Voucher
+                              </button>
                             ) : tx.supportings ? (
                               <span className="text-slate-300 text-[10px]">{tx.supportings}</span>
                             ) : (
@@ -3063,6 +3117,23 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                               >
                                 <FileText className="w-3.5 h-3.5" />
                                 {downloadingFileId === tx.all_supportings[0].id ? 'Loading...' : 'Voucher'}
+                              </button>
+                            ) : tx.attachment ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const byteChars = atob(tx.attachment.data || '');
+                                  const bytes = new Uint8Array(byteChars.length);
+                                  for (let i = 0; i < byteChars.length; i++) bytes[i] = byteChars.charCodeAt(i);
+                                  const blob = new Blob([bytes], { type: tx.attachment.type || 'application/octet-stream' });
+                                  const url = URL.createObjectURL(blob);
+                                  window.open(url, '_blank', 'noopener,noreferrer');
+                                }}
+                                className="text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer font-medium"
+                                title={tx.attachment.name}
+                              >
+                                <Paperclip className="w-3.5 h-3.5" />
+                                Voucher
                               </button>
                             ) : tx.supportings ? (
                               <span className="text-slate-300 text-[10px]">{tx.supportings}</span>
@@ -4238,6 +4309,68 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                 onChange={(e) => setEditingEntry({ ...editingEntry, notes: e.target.value })}
                 className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded text-slate-100"
               />
+            </div>
+            <div>
+              <label className="block text-slate-400 mb-1">Supporting Document / Voucher (Optional)</label>
+              <input
+                ref={editSupportInputRef}
+                type="file"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  setEditSupportFile(f);
+                  setEditRemoveAttachment(false);
+                }}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => editSupportInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+                >
+                  <Paperclip className="w-3.5 h-3.5 text-emerald-400" />
+                  {editSupportFile || (editingEntry.isReceipt && editingEntry.attachment && !editRemoveAttachment)
+                    ? 'Replace File'
+                    : 'Upload Supporting'}
+                </button>
+                {editSupportFile && (
+                  <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-slate-950 border border-slate-700 text-xs text-slate-200">
+                    <Paperclip className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <span className="truncate max-w-[180px]" title={editSupportFile.name}>{editSupportFile.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditSupportFile(null);
+                        if (editSupportInputRef.current) editSupportInputRef.current.value = '';
+                      }}
+                      className="px-1.5 py-0.5 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-800/70 text-[11px] text-rose-300 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+                {!editSupportFile && editingEntry.isReceipt && editingEntry.attachment && !editRemoveAttachment && (
+                  <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-slate-950 border border-slate-700 text-xs text-slate-200">
+                    <Paperclip className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span className="truncate max-w-[180px]" title={editingEntry.attachment.name}>
+                      {editingEntry.attachment.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEditRemoveAttachment(true)}
+                      className="px-1.5 py-0.5 rounded bg-rose-950/70 hover:bg-rose-900 border border-rose-800/70 text-[11px] text-rose-300 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </div>
+              {!editingEntry.isReceipt && editingEntry.all_supportings && editingEntry.all_supportings.length > 0 && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Existing: {editingEntry.all_supportings.map((s) => s.original_filename).join(', ')}
+                </p>
+              )}
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button

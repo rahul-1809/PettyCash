@@ -1398,6 +1398,7 @@ async def upload_request_supporting_file(
             file.filename or "",
             file.content_type or "",
             content,
+            allow_any_requester=(user.get("role") == "Finance"),
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -1865,6 +1866,8 @@ class ReportEntryUpdateRequest(BaseModel):
     notes: Optional[str] = None
     approved_by: Optional[str] = None
     requested_by: Optional[str] = None
+    attachment: Optional[Dict[str, Any]] = None
+    remove_attachment: Optional[bool] = False
 
 
 @app.put("/api/reports/entries/{entry_id}", tags=["Reports & Exports"], summary="Edit a posted report entry (Finance)")
@@ -1887,6 +1890,8 @@ def api_update_report_entry(
             notes=req.notes,
             approved_by=req.approved_by,
             requested_by=req.requested_by,
+            attachment=req.attachment,
+            remove_attachment=bool(req.remove_attachment),
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
