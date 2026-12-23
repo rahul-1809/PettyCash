@@ -8,6 +8,7 @@ import {
   Clock, ChevronRight, ChevronLeft, Pencil, RefreshCw, FilePlus2,
   Archive,
 } from 'lucide-react';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 import TablePagination from './TablePagination';
 
 // ─── Formatters ──────────────────────────────────────────────────────────────
@@ -19,19 +20,7 @@ const formatCurrency = (val) => {
   }).format(Number(val));
 };
 
-const formatDateDisplay = (val) => {
-  if (!val) return '—';
-  const num = Number(val);
-  if (
-    !isNaN(num) && num >= 20000 && num <= 80000 &&
-    !String(val).includes('-') && !String(val).includes('/') && !String(val).includes('.')
-  ) {
-    const utc_days = Math.floor(num - 25569);
-    const date = new Date(utc_days * 86400 * 1000);
-    return date.toISOString().split('T')[0];
-  }
-  return String(val).split('T')[0];
-};
+const formatDateDisplay = (val) => formatDateDDMMYYYY(val);
 
 const formatRelativeTime = (isoStr) => {
   if (!isoStr) return '';

@@ -42,6 +42,7 @@ import {
   FileUp,
   Pencil,
 } from 'lucide-react';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 import { api } from '../api';
 import Modal from '../components/Modal';
 import TablePagination from '../components/TablePagination';
@@ -77,11 +78,11 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
   const [reportRangeMode, setReportRangeMode] = useState('month'); // 'month' | 'range'
   const [reportStartAt, setReportStartAt] = useState(() => {
     const now = new Date();
-    return `${now.toISOString().substring(0, 7)}-01T00:00`;
+    return `${now.toISOString().substring(0, 7)}-01`;
   });
   const [reportEndAt, setReportEndAt] = useState(() => {
     const now = new Date();
-    return `${now.toISOString().substring(0, 10)}T23:59`;
+    return `${now.toISOString().substring(0, 10)}`;
   });
   const [reportActiveTab, setReportActiveTab] = useState('summary'); // 'summary' | 'sheet' | 'analytics'
   const [reportSearchTerm, setReportSearchTerm] = useState('');
@@ -933,7 +934,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
 
   const handleDownloadExcel = async () => {
     const useRange = reportRangeMode === 'range' && reportStartAt && reportEndAt;
-    const label = useRange ? `${reportStartAt.slice(0, 10)}_to_${reportEndAt.slice(0, 10)}` : reportMonth;
+    const label = useRange ? `${formatDateDDMMYYYY(reportStartAt)}_to_${formatDateDDMMYYYY(reportEndAt)}` : reportMonth;
     try {
       setDownloadingExcel(true);
       await api.downloadFile(
@@ -963,7 +964,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
 
   const handleDownloadZip = async () => {
     const useRange = reportRangeMode === 'range' && reportStartAt && reportEndAt;
-    const label = useRange ? `${reportStartAt.slice(0, 10)}_to_${reportEndAt.slice(0, 10)}` : reportMonth;
+    const label = useRange ? `${formatDateDDMMYYYY(reportStartAt)}_to_${formatDateDDMMYYYY(reportEndAt)}` : reportMonth;
     try {
       setDownloadingZip(true);
       await api.downloadFile(
@@ -1326,7 +1327,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                     <div>
                       <div className="font-semibold text-slate-200">{r.purpose}</div>
                       <div className="text-slate-400 text-[11px] mt-0.5">
-                        Requester: {r.requester_username || r.requester_id} • Manager: {r.manager_username || r.approving_manager_id} • {r.request_date}
+                        Requester: {r.requester_username || r.requester_id} • Manager: {r.manager_username || r.approving_manager_id} • {formatDateDDMMYYYY(r.request_date)}
                       </div>
                     </div>
                     <div className="flex items-center gap-3">
@@ -2324,19 +2325,19 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
               ) : (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <input
-                    type="datetime-local"
+                    type="date"
                     value={reportStartAt}
                     onChange={(e) => setReportStartAt(e.target.value)}
                     className="px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-md text-xs text-slate-100 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                    title="From timestamp"
+                    title="From date"
                   />
                   <span className="text-xs text-slate-500">to</span>
                   <input
-                    type="datetime-local"
+                    type="date"
                     value={reportEndAt}
                     onChange={(e) => setReportEndAt(e.target.value)}
                     className="px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-md text-xs text-slate-100 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                    title="To timestamp"
+                    title="To date"
                   />
                 </div>
               )}
@@ -2767,7 +2768,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                     ) : (
                       paginatedReportEntries.map((tx, idx) => (
                         <tr key={tx.id || idx} className="hover:bg-slate-800/40 transition">
-                          <td className="py-2 px-3 border border-slate-800 whitespace-nowrap">{tx.date}</td>
+                          <td className="py-2 px-3 border border-slate-800 whitespace-nowrap">{formatDateDDMMYYYY(tx.date)}</td>
                           <td className="py-2 px-3 border border-slate-800 font-medium text-slate-200">{tx.ledger || '—'}</td>
                           <td className="py-2 px-3 border border-slate-800 text-slate-100 max-w-xs truncate font-sans" title={tx.description || tx.memo}>
                             {tx.description || tx.memo || '—'}
@@ -3022,7 +3023,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                     <tbody className="divide-y divide-slate-800/60 font-mono text-[11px]">
                       {paginatedDrilldownRows.map((tx, idx) => (
                         <tr key={tx.id || idx} className="hover:bg-slate-800/40 transition">
-                          <td className="py-2 px-3 border border-slate-800 whitespace-nowrap">{tx.date}</td>
+                          <td className="py-2 px-3 border border-slate-800 whitespace-nowrap">{formatDateDDMMYYYY(tx.date)}</td>
                           <td className="py-2 px-3 border border-slate-800 font-medium text-slate-200">{tx.ledger || '—'}</td>
                           <td className="py-2 px-3 border border-slate-800 text-slate-100 max-w-xs truncate font-sans" title={tx.description || tx.memo}>
                             {tx.description || tx.memo || '—'}

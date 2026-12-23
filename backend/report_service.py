@@ -121,6 +121,18 @@ def _normalize_iso_boundary(value: str, is_end: bool) -> Tuple[str, Optional[str
     return day_str, ts_str
 
 
+def _fmt_dmy(val: Optional[str]) -> str:
+    """Format an ISO date or timestamp string as DD-MM-YYYY."""
+    s = (val or "").strip()
+    if not s:
+        return ""
+    date_part = s.split("T")[0].split(" ")[0].strip()
+    try:
+        return datetime.date.fromisoformat(date_part).strftime("%d-%m-%Y")
+    except ValueError:
+        return date_part
+
+
 def parse_report_bounds(
     month_str: Optional[str] = None,
     start_date: Optional[str] = None,
@@ -138,8 +150,10 @@ def parse_report_bounds(
         if eff_s_ts > eff_e_ts:
             raise ValueError("Start timestamp must be before or equal to end timestamp.")
         s_dt = datetime.date.fromisoformat(s_day)
-        label = f"{start_date.strip()} to {end_date.strip()}"
-        slug = f"{s_day}_to_{e_day}".replace("-", "_")
+        s_dmy = _fmt_dmy(s_day)
+        e_dmy = _fmt_dmy(e_day)
+        label = f"{s_dmy} to {e_dmy}"
+        slug = f"{s_dmy}_to_{e_dmy}"
         return {
             "mode": "range",
             "month": f"{s_day}_to_{e_day}",
@@ -1319,7 +1333,7 @@ def generate_monthly_excel(
     # Data Rows
     posted_entries = report_data.get("posted_entries", [])
     for row_idx, item in enumerate(posted_entries, start=2):
-        ws_tx.cell(row_idx, 1, item.get("date", ""))
+        ws_tx.cell(row_idx, 1, _fmt_dmy(item.get("date", "")))
         ws_tx.cell(row_idx, 2, item.get("ledger", ""))
         ws_tx.cell(row_idx, 3, item.get("description", ""))
         ws_tx.cell(row_idx, 4, item.get("receipt"))
@@ -1675,7 +1689,7 @@ def generate_monthly_excel(
             clean_name = re.sub(r"[^A-Za-z0-9._-]", "_", f["original_filename"])
             safe_archive_name = f"{req_id[:8]}_{clean_name}"
             ws_sup.cell(sup_row_idx, 1, req_id)
-            ws_sup.cell(sup_row_idx, 2, entry.get("date", ""))
+            ws_sup.cell(sup_row_idx, 2, _fmt_dmy(entry.get("date", "")))
             ws_sup.cell(sup_row_idx, 3, entry.get("requested_by", ""))
             ws_sup.cell(sup_row_idx, 4, entry.get("description", ""))
             ws_sup.cell(sup_row_idx, 5, f["original_filename"])
@@ -1922,7 +1936,7 @@ def generate_legacy_12col_excel(session_data: dict) -> io.BytesIO:
         pay = float(tx.get("payment", 0.0) or 0.0)
         running_balance = running_balance + rec - pay
 
-        ws_tx.cell(row_idx, 1, tx.get("date", ""))
+        ws_tx.cell(row_idx, 1, _fmt_dmy(tx.get("date", "")))
         ws_tx.cell(row_idx, 2, tx.get("ledger", ""))
         ws_tx.cell(row_idx, 3, tx.get("memo") or tx.get("description", ""))
         ws_tx.cell(row_idx, 4, rec if rec > 0 else None)

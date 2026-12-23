@@ -224,14 +224,14 @@ class ProductionHardeningTests(unittest.TestCase):
             params={"start_date": "2026-11-10T00:00", "end_date": "2026-11-12T15:00"},
         )
         self.assertEqual(excel_res.status_code, 200)
-        self.assertIn("2026_11_10_to_2026_11_12.xlsx", excel_res.headers.get("content-disposition", ""))
+        self.assertIn("10-11-2026_to_12-11-2026.xlsx", excel_res.headers.get("content-disposition", ""))
 
         zip_res = self.client.get(
             "/api/reports/monthly/zip",
             params={"start_date": "2026-11-10T00:00", "end_date": "2026-11-12T15:00"},
         )
         self.assertEqual(zip_res.status_code, 200)
-        self.assertIn("2026_11_10_to_2026_11_12.zip", zip_res.headers.get("content-disposition", ""))
+        self.assertIn("10-11-2026_to_12-11-2026.zip", zip_res.headers.get("content-disposition", ""))
 
         bad_res = self.client.get(
             "/api/reports/monthly",

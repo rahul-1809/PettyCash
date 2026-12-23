@@ -553,7 +553,7 @@ class Phase8Tests(unittest.TestCase):
         for row in range(2, ws_tx.max_row + 1):
             if ws_tx.cell(row, 4).value == 750.00:
                 found_receipt_row = True
-                self.assertEqual(ws_tx.cell(row, 1).value, "2026-11-18")
+                self.assertEqual(ws_tx.cell(row, 1).value, "18-11-2026")
                 self.assertEqual(ws_tx.cell(row, 3).value, "Cash replenishment by Director")
                 self.assertEqual(ws_tx.cell(row, 8).value, "Company")
                 break

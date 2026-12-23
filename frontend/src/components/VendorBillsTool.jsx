@@ -5,6 +5,7 @@ import {
   Calendar, IndianRupee, CheckCircle2, AlertCircle,
   RefreshCw, Paperclip, Wallet, Archive,
 } from 'lucide-react';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 import Modal from './Modal';
 import TablePagination from './TablePagination';
 
@@ -295,7 +296,7 @@ export default function VendorBillsTool({ readOnly = false }) {
   };
 
   const handleDelete = async (bill) => {
-    const label = bill.vendor_name || bill.description || `${bill.date} (${formatCurrency(bill.amount)})`;
+    const label = bill.vendor_name || bill.description || `${formatDateDDMMYYYY(bill.date)} (${formatCurrency(bill.amount)})`;
     if (!window.confirm(`Delete vendor bill "${label}"?`)) return;
     try {
       await api.deleteVendorBill(bill.id);
@@ -606,7 +607,7 @@ export default function VendorBillsTool({ readOnly = false }) {
                 paginatedBills.map((bill) => (
                   <tr key={bill.id} className="hover:bg-slate-900/50 transition-colors">
                     <td className="py-2.5 px-3 whitespace-nowrap text-slate-300 font-mono text-[11px]">
-                      {bill.date}
+                      {formatDateDDMMYYYY(bill.date)}
                     </td>
                     <td className="py-2.5 px-3 whitespace-nowrap">
                       <span className="inline-flex items-center px-2 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-800/60 text-[11px] font-medium">
@@ -626,7 +627,7 @@ export default function VendorBillsTool({ readOnly = false }) {
                       {bill.invoice_no || '—'}
                     </td>
                     <td className="py-2.5 px-3 whitespace-nowrap font-mono text-[11px] text-slate-300">
-                      {bill.invoice_date || '—'}
+                      {formatDateDDMMYYYY(bill.invoice_date)}
                     </td>
                     <td className="py-2.5 px-3 text-slate-400 max-w-[220px] truncate" title={bill.purpose || bill.description || ''}>
                       {bill.purpose || bill.description || '—'}

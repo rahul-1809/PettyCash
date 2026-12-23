@@ -19,6 +19,7 @@ import {
   FileSpreadsheet,
   RefreshCw,
 } from 'lucide-react';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 import { api } from '../api';
 import Modal from '../components/Modal';
 import TablePagination from '../components/TablePagination';
@@ -57,11 +58,11 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
   const [reportRangeMode, setReportRangeMode] = useState('month'); // 'month' | 'range'
   const [reportStartAt, setReportStartAt] = useState(() => {
     const now = new Date();
-    return `${now.toISOString().slice(0, 7)}-01T00:00`;
+    return `${now.toISOString().slice(0, 7)}-01`;
   });
   const [reportEndAt, setReportEndAt] = useState(() => {
     const now = new Date();
-    return `${now.toISOString().slice(0, 10)}T23:59`;
+    return `${now.toISOString().slice(0, 10)}`;
   });
   const [monthlyReport, setMonthlyReport] = useState(null);
   const [reportPage, setReportPage] = useState(1);
@@ -373,7 +374,7 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
                     <div>
                       <div className="font-semibold text-slate-200">{r.purpose}</div>
                       <div className="text-slate-400 text-[11px] mt-0.5">
-                        Requester: {r.requester_username || r.requester_id} • {r.request_date} • {r.category}
+                        Requester: {r.requester_username || r.requester_id} • {formatDateDDMMYYYY(r.request_date)} • {r.category}
                       </div>
                     </div>
                     <div className="flex items-center gap-3">
@@ -429,7 +430,7 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
                           </span>
                         </div>
                         <div className="text-xs text-slate-400 mt-1">
-                          Requester: <strong className="text-slate-300">{r.requester_username || r.requester_email || r.requester_id}</strong> • Date: {r.request_date} • Category: {r.category}
+                          Requester: <strong className="text-slate-300">{r.requester_username || r.requester_email || r.requester_id}</strong> • Date: {formatDateDDMMYYYY(r.request_date)} • Category: {r.category}
                         </div>
                       </div>
                       <div className="text-right">
@@ -912,7 +913,7 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
                   ) : (
                     myRequests.slice((myReqPage - 1) * myReqPageSize, myReqPage * myReqPageSize).map((r) => (
                       <tr key={r.id} className="hover:bg-slate-800/40">
-                        <td className="p-3 font-mono">{r.request_date}</td>
+                        <td className="p-3 font-mono">{formatDateDDMMYYYY(r.request_date)}</td>
                         <td className="p-3 font-medium text-slate-100">{r.purpose}</td>
                         <td className="p-3 text-slate-400">{r.project_name} / {r.category_name || r.category}</td>
                         <td className="p-3 font-bold text-slate-100">₹{parseFloat(r.amount).toFixed(2)}</td>
@@ -994,19 +995,19 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
               ) : (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <input
-                    type="datetime-local"
+                    type="date"
                     value={reportStartAt}
                     onChange={(e) => { setReportStartAt(e.target.value); setReportPage(1); }}
                     className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-xs text-slate-100"
-                    title="From timestamp"
+                    title="From date"
                   />
                   <span className="text-xs text-slate-500">to</span>
                   <input
-                    type="datetime-local"
+                    type="date"
                     value={reportEndAt}
                     onChange={(e) => { setReportEndAt(e.target.value); setReportPage(1); }}
                     className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-xs text-slate-100"
-                    title="To timestamp"
+                    title="To date"
                   />
                 </div>
               )}
@@ -1014,7 +1015,7 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
                 type="button"
                 onClick={() => {
                   const useRange = reportRangeMode === 'range' && reportStartAt && reportEndAt;
-                  const label = useRange ? `${reportStartAt.slice(0, 10)}_to_${reportEndAt.slice(0, 10)}` : reportMonth;
+                  const label = useRange ? `${formatDateDDMMYYYY(reportStartAt)}_to_${formatDateDDMMYYYY(reportEndAt)}` : reportMonth;
                   api.downloadFile(
                     api.getMonthlyExcelUrl(
                       useRange ? null : reportMonth,
@@ -1032,7 +1033,7 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
                 type="button"
                 onClick={() => {
                   const useRange = reportRangeMode === 'range' && reportStartAt && reportEndAt;
-                  const label = useRange ? `${reportStartAt.slice(0, 10)}_to_${reportEndAt.slice(0, 10)}` : reportMonth;
+                  const label = useRange ? `${formatDateDDMMYYYY(reportStartAt)}_to_${formatDateDDMMYYYY(reportEndAt)}` : reportMonth;
                   api.downloadFile(
                     api.getMonthlyZipUrl(
                       useRange ? null : reportMonth,

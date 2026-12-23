@@ -413,7 +413,7 @@ def generate_styled_excel(opening_balance: float, start_date: str, end_date: str
             cell.border = ALL_THIN_BORDER
             if col_idx == 1:
                 cell.alignment = Alignment(horizontal="center")
-                cell.number_format = "yyyy-mm-dd"
+                cell.number_format = "dd-mm-yyyy"
             elif col_idx in [4, 5, 6]:
                 cell.alignment = Alignment(horizontal="right")
                 cell.number_format = "#,##0.00"
@@ -509,7 +509,7 @@ def generate_styled_excel(opening_balance: float, start_date: str, end_date: str
                 detail_cell.font = FONT_REGULAR
                 detail_cell.border = ALL_THIN_BORDER
                 if col_idx == 1:
-                    detail_cell.number_format = "yyyy-mm-dd"
+                    detail_cell.number_format = "dd-mm-yyyy"
                 elif col_idx in [4, 5, 6]:
                     detail_cell.number_format = "#,##0.00"
 
@@ -795,7 +795,7 @@ def generate_drilldown_excel(project: str, tx_type: str, transactions: List[Dict
             c.border = ALL_THIN_BORDER
             if c_idx == 1:
                 c.alignment = Alignment(horizontal="center")
-                c.number_format = "yyyy-mm-dd"
+                c.number_format = "dd-mm-yyyy"
             elif c_idx in [4, 5, 6]:
                 c.alignment = Alignment(horizontal="right")
                 c.number_format = "#,##0.00"

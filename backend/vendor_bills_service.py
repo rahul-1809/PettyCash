@@ -408,6 +408,17 @@ def delete_vendor_bill(bill_id: str) -> bool:
     return True
 
 
+def _fmt_dmy(val: Optional[str]) -> str:
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    date_part = s.split("T")[0].split(" ")[0].strip()
+    parts = date_part.split("-")
+    if len(parts) == 3 and len(parts[0]) == 4:
+        return f"{parts[2]}-{parts[1]}-{parts[0]}"
+    return date_part
+
+
 def generate_vendor_bills_excel(
     bills: List[Dict[str, Any]],
     start_date: str = "",
@@ -427,7 +438,7 @@ def generate_vendor_bills_excel(
 
     title_text = "Vendor Bills Report"
     if start_date or end_date:
-        title_text += f" ({start_date or 'Beginning'} to {end_date or 'Present'})"
+        title_text += f" ({_fmt_dmy(start_date) or 'Beginning'} to {_fmt_dmy(end_date) or 'Present'})"
     ws.merge_cells("A1:M1")
     ws["A1"] = title_text
     ws["A1"].font = Font(bold=True, size=14, color="0F172A")
@@ -475,13 +486,13 @@ def generate_vendor_bills_excel(
         total_sgst += sgst
         total_amount += amt
 
-        ws.cell(row=row_idx, column=1, value=str(b.get("date") or ""))
+        ws.cell(row=row_idx, column=1, value=_fmt_dmy(b.get("date") or ""))
         ws.cell(row=row_idx, column=2, value=str(b.get("payment_mode") or ""))
         ws.cell(row=row_idx, column=3, value=str(b.get("category") or ""))
         ws.cell(row=row_idx, column=4, value=str(b.get("ledger") or ""))
         ws.cell(row=row_idx, column=5, value=str(b.get("supplier") or b.get("vendor_name") or ""))
         ws.cell(row=row_idx, column=6, value=str(b.get("invoice_no") or ""))
-        ws.cell(row=row_idx, column=7, value=str(b.get("invoice_date") or ""))
+        ws.cell(row=row_idx, column=7, value=_fmt_dmy(b.get("invoice_date") or ""))
         ws.cell(row=row_idx, column=8, value=str(b.get("purpose") or b.get("description") or ""))
         for col_idx, val in ((9, sub), (10, cgst), (11, sgst), (12, amt)):
             c = ws.cell(row=row_idx, column=col_idx, value=val)
@@ -557,7 +568,7 @@ def generate_vendor_bills_zip_bundle(
     )
 
     zip_buf = io.BytesIO()
-    suffix = f"{start_date or 'All'}_to_{end_date or 'Current'}" if (start_date or end_date) else "All"
+    suffix = f"{_fmt_dmy(start_date) or 'All'}_to_{_fmt_dmy(end_date) or 'Current'}" if (start_date or end_date) else "All"
     xlsx_name = f"Vendor_Bills_{suffix}.xlsx".replace(" ", "_").replace("/", "-")
 
     with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:

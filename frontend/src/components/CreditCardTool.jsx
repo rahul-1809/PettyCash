@@ -6,6 +6,7 @@ import {
   PieChart, Table, CheckCircle2, AlertCircle, X,
   Paperclip, FileDown, RefreshCw, Archive, ExternalLink, Calendar,
 } from 'lucide-react';
+import { formatDateDDMMYYYY, formatDateForInput } from '../utils/dateFormat';
 import TablePagination from './TablePagination';
 
 const formatCurrency = (val) => {
@@ -17,19 +18,7 @@ const formatCurrency = (val) => {
   }).format(Number(val));
 };
 
-const formatDateDisplay = (val) => {
-  if (!val) return '—';
-  const num = Number(val);
-  if (
-    !isNaN(num) && num >= 20000 && num <= 80000 &&
-    !String(val).includes('-') && !String(val).includes('/') && !String(val).includes('.')
-  ) {
-    const utcDays = Math.floor(num - 25569);
-    const date = new Date(utcDays * 86400 * 1000);
-    return date.toISOString().split('T')[0];
-  }
-  return String(val).split('T')[0];
-};
+const formatDateDisplay = (val) => formatDateDDMMYYYY(val);
 
 const CUSTOM_PROJECT_VALUE = '__custom_project__';
 
@@ -273,7 +262,7 @@ export default function CreditCardTool({ readOnly = false }) {
     setFormState({
       card_id: tx.card_id || '',
       card: tx.card || '',
-      date: formatDateDisplay(tx.date) || new Date().toISOString().split('T')[0],
+      date: formatDateForInput(tx.date) || new Date().toISOString().split('T')[0],
       ledger: tx.ledger || 'Credit Card',
       memo: tx.memo || '',
       receipt: Number(tx.receipt || 0),
@@ -366,7 +355,7 @@ export default function CreditCardTool({ readOnly = false }) {
   const buildExportTransactions = () =>
     transactions.map((t) => ({
       id: t.id,
-      date: formatDateDisplay(t.date),
+      date: formatDateForInput(t.date),
       ledger: t.ledger || 'Credit Card',
       memo: t.memo || '',
       receipt: Number(t.receipt || 0),
