@@ -130,6 +130,13 @@ try:
         delete_credit_card_entry,
         import_credit_card_excel,
     )
+    from backend.vendor_bills_service import (
+        list_vendor_bills,
+        create_vendor_bill,
+        update_vendor_bill,
+        delete_vendor_bill,
+        generate_vendor_bills_excel,
+    )
     from backend.observability import (
         CorrelationIdMiddleware,
         RateLimitMiddleware,
@@ -260,6 +267,13 @@ except ImportError:
         update_credit_card_entry,
         delete_credit_card_entry,
         import_credit_card_excel,
+    )
+    from vendor_bills_service import (
+        list_vendor_bills,
+        create_vendor_bill,
+        update_vendor_bill,
+        delete_vendor_bill,
+        generate_vendor_bills_excel,
     )
     from observability import (
         CorrelationIdMiddleware,
@@ -2763,6 +2777,101 @@ def api_export_credit_card_drilldown(
     filename = f"CreditCard_{req.project}_{req.type}.xlsx".replace(" ", "_").replace("/", "-")
     return StreamingResponse(
         excel_buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# ─── Vendor Bills ─────────────────────────────────────────────────────────────
+
+
+class VendorBillRequest(BaseModel):
+    date: str
+    payment_mode: str
+    amount: float
+    vendor_name: Optional[str] = ""
+    description: Optional[str] = ""
+    attachment: Optional[Dict[str, Any]] = None
+
+
+class VendorBillsExportRequest(BaseModel):
+    bills: List[Dict[str, Any]] = Field(default_factory=list)
+    start_date: Optional[str] = ""
+    end_date: Optional[str] = ""
+
+
+@app.get("/api/vendor-bills", tags=["Vendor Bills"], summary="List vendor bills (Finance & Director)")
+def api_list_vendor_bills(
+    month: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    payment_mode: Optional[str] = None,
+    search: Optional[str] = None,
+    page: int = 1,
+    page_size: int = 25,
+    user: dict = Depends(require_roles("Finance", "Director")),
+):
+    return list_vendor_bills(
+        month=month,
+        start_date=start_date,
+        end_date=end_date,
+        payment_mode=payment_mode,
+        search=search,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@app.post("/api/vendor-bills", tags=["Vendor Bills"], summary="Create a vendor bill (Finance)")
+def api_create_vendor_bill(
+    req: VendorBillRequest,
+    user: dict = Depends(require_roles("Finance")),
+):
+    try:
+        return create_vendor_bill(req.model_dump(), user["id"])
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@app.put("/api/vendor-bills/{bill_id}", tags=["Vendor Bills"], summary="Update a vendor bill (Finance)")
+def api_update_vendor_bill(
+    bill_id: str,
+    req: VendorBillRequest,
+    user: dict = Depends(require_roles("Finance")),
+):
+    try:
+        updated = update_vendor_bill(bill_id, req.model_dump())
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    if not updated:
+        raise HTTPException(status_code=404, detail="Vendor bill not found.")
+    return updated
+
+
+@app.delete("/api/vendor-bills/{bill_id}", tags=["Vendor Bills"], summary="Delete a vendor bill (Finance)")
+def api_delete_vendor_bill(
+    bill_id: str,
+    user: dict = Depends(require_roles("Finance")),
+):
+    if not delete_vendor_bill(bill_id):
+        raise HTTPException(status_code=404, detail="Vendor bill not found.")
+    return {"deleted": True}
+
+
+@app.post("/api/vendor-bills/export", tags=["Vendor Bills"], summary="Export vendor bills Excel (Finance & Director)")
+def api_export_vendor_bills_excel(
+    req: VendorBillsExportRequest,
+    user: dict = Depends(require_roles("Finance", "Director")),
+):
+    excel_buffer = generate_vendor_bills_excel(
+        bills=req.bills,
+        start_date=req.start_date or "",
+        end_date=req.end_date or "",
+    )
+    suffix = f"{req.start_date or 'All'}_to_{req.end_date or 'Current'}" if (req.start_date or req.end_date) else "All"
+    filename = f"Vendor_Bills_{suffix}.xlsx".replace(" ", "_").replace("/", "-")
+    return StreamingResponse(
+        excel_buffer,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

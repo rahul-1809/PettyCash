@@ -681,3 +681,131 @@ class ProductionHardeningTests(unittest.TestCase):
         )
         self.assertEqual(mgr_login.status_code, 200)
         self.assertEqual(self.client.get("/api/credit-card-entries").status_code, 403)
+
+    def test_vendor_bills_crud_filtering_export_and_rbac(self):
+        from backend.auth_service import hash_password
+
+        with database.get_connection() as conn:
+            fin_role = conn.execute("SELECT id FROM roles WHERE name='Finance'").fetchone()
+            mgr_role = conn.execute("SELECT id FROM roles WHERE name='Manager'").fetchone()
+            conn.execute(
+                "INSERT INTO users (id, username, email, password_hash, role_id, is_active, created_at, updated_at) "
+                "VALUES ('vb-fin', 'VB Fin', 'vbfin@example.com', ?, ?, 1, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')",
+                (hash_password("FinanceStrongPassword123!"), fin_role["id"]),
+            )
+            conn.execute(
+                "INSERT INTO users (id, username, email, password_hash, role_id, is_active, created_at, updated_at) "
+                "VALUES ('vb-mgr', 'VB Mgr', 'vbmgr@example.com', ?, ?, 1, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')",
+                (hash_password("ManagerStrongPassword123!"), mgr_role["id"]),
+            )
+            conn.commit()
+
+        # Finance logs in and creates two vendor bills
+        login_res = self.client.post(
+            "/api/auth/login",
+            json={"email": "vbfin@example.com", "password": "FinanceStrongPassword123!"},
+        )
+        self.assertEqual(login_res.status_code, 200)
+
+        b1 = self.client.post(
+            "/api/vendor-bills",
+            json={
+                "date": "2026-12-10",
+                "payment_mode": "UPI",
+                "amount": 1250.50,
+                "vendor_name": "Alpha Supplies",
+                "description": "Printer cartridges",
+            },
+        )
+        self.assertEqual(b1.status_code, 200)
+        b1_id = b1.json()["id"]
+
+        b2 = self.client.post(
+            "/api/vendor-bills",
+            json={
+                "date": "2026-11-15",
+                "payment_mode": "Cash",
+                "amount": 500.00,
+                "vendor_name": "Beta Services",
+                "description": "Courier",
+            },
+        )
+        self.assertEqual(b2.status_code, 200)
+        b2_id = b2.json()["id"]
+
+        # Update bill 1
+        upd = self.client.put(
+            f"/api/vendor-bills/{b1_id}",
+            json={
+                "date": "2026-12-10",
+                "payment_mode": "Credit Card",
+                "amount": 1500.00,
+                "vendor_name": "Alpha Supplies",
+                "description": "Printer cartridges (updated)",
+            },
+        )
+        self.assertEqual(upd.status_code, 200)
+        self.assertEqual(upd.json()["payment_mode"], "Credit Card")
+        self.assertEqual(upd.json()["amount"], 1500.0)
+
+        # Filter by month & payment_mode
+        dec_res = self.client.get("/api/vendor-bills?month=2026-12")
+        self.assertEqual(dec_res.status_code, 200)
+        self.assertEqual(len(dec_res.json()["bills"]), 1)
+        self.assertEqual(dec_res.json()["summary"]["total_amount"], 1500.0)
+        self.assertEqual(dec_res.json()["pagination"]["total"], 1)
+
+        cash_res = self.client.get("/api/vendor-bills?payment_mode=Cash")
+        self.assertEqual(cash_res.status_code, 200)
+        self.assertEqual(len(cash_res.json()["bills"]), 1)
+        self.assertEqual(cash_res.json()["bills"][0]["vendor_name"], "Beta Services")
+
+        # Excel export works
+        exp = self.client.post(
+            "/api/vendor-bills/export",
+            json={"bills": dec_res.json()["bills"], "start_date": "2026-12-01", "end_date": "2026-12-31"},
+        )
+        self.assertEqual(exp.status_code, 200)
+        self.assertTrue(exp.content.startswith(b"PK"))
+
+        # Director has view-only access (200 on GET/export, 403 on mutations)
+        self.client.post(
+            "/api/auth/login",
+            json={"email": "director@example.com", "password": "DirectorStrongPassword123!"},
+        )
+        self.assertEqual(self.client.get("/api/vendor-bills").status_code, 200)
+        self.assertEqual(
+            self.client.post(
+                "/api/vendor-bills",
+                json={"date": "2026-12-12", "payment_mode": "Cash", "amount": 100},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/vendor-bills/{b1_id}",
+                json={"date": "2026-12-10", "payment_mode": "Cash", "amount": 100},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(self.client.delete(f"/api/vendor-bills/{b1_id}").status_code, 403)
+        self.assertEqual(
+            self.client.post("/api/vendor-bills/export", json={"bills": []}).status_code,
+            200,
+        )
+
+        # Manager is blocked completely
+        mgr_login = self.client.post(
+            "/api/auth/login",
+            json={"email": "vbmgr@example.com", "password": "ManagerStrongPassword123!"},
+        )
+        self.assertEqual(mgr_login.status_code, 200)
+        self.assertEqual(self.client.get("/api/vendor-bills").status_code, 403)
+
+        # Finance deletes bill 2
+        self.client.post(
+            "/api/auth/login",
+            json={"email": "vbfin@example.com", "password": "FinanceStrongPassword123!"},
+        )
+        self.assertEqual(self.client.delete(f"/api/vendor-bills/{b2_id}").status_code, 200)
+        self.assertEqual(self.client.get("/api/vendor-bills").json()["pagination"]["total"], 1)

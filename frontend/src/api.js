@@ -465,4 +465,26 @@ export const api = {
   exportCreditCardExcel: (data) => request('/credit-card-entries/export', { method: 'POST', body: data }),
   exportCreditCardZip: (data) => request('/credit-card-entries/export-zip', { method: 'POST', body: data }),
   exportCreditCardDrilldown: (data) => request('/credit-card-entries/export-drilldown', { method: 'POST', body: data }),
+
+  // ── Vendor Bills
+  listVendorBills: ({ month, startDate, endDate, paymentMode, search, page, pageSize } = {}, options = {}) => {
+    const params = new URLSearchParams();
+    if (month) params.set('month', month);
+    if (startDate) params.set('start_date', startDate);
+    if (endDate) params.set('end_date', endDate);
+    if (paymentMode && paymentMode !== 'ALL') params.set('payment_mode', paymentMode);
+    if (search) params.set('search', search);
+    if (page) params.set('page', String(page));
+    if (pageSize) params.set('page_size', String(pageSize));
+    const qs = params.toString();
+    return request(`/vendor-bills${qs ? `?${qs}` : ''}`, options);
+  },
+  createVendorBill: (data) =>
+    request('/vendor-bills', { method: 'POST', body: data }),
+  updateVendorBill: (id, data) =>
+    request(`/vendor-bills/${id}`, { method: 'PUT', body: data }),
+  deleteVendorBill: (id) =>
+    request(`/vendor-bills/${id}`, { method: 'DELETE' }),
+  exportVendorBillsExcel: (data) =>
+    request('/vendor-bills/export', { method: 'POST', body: data }),
 };

@@ -35,6 +35,7 @@ export default function Sidebar({
     { id: 'admin_operations', label: 'Operations & Monitoring', icon: Activity },
     { id: 'admin_audit', label: 'Audit Trail', icon: History },
     { id: 'credit_card_tool', label: 'Credit Card Utility', icon: CreditCard },
+    { id: 'vendor_bills', label: 'Vendor Bills', icon: FileText },
     { id: 'notifications', label: 'Notifications', icon: Bell, badge: badges.unreadNotifications },
     { id: 'profile', label: 'Profile & Security', icon: UserCog },
   ];
@@ -60,6 +61,7 @@ export default function Sidebar({
     { id: 'profile', label: 'Profile & Security', icon: UserCog },
     { id: 'spreadsheet_tool', label: 'Spreadsheet Utility', icon: FileText },
     { id: 'credit_card_tool', label: 'Credit Card Utility', icon: CreditCard },
+    { id: 'vendor_bills', label: 'Vendor Bills', icon: Receipt },
   ];
 
   const managerNav = [

@@ -11,6 +11,7 @@ import ManagerViews from './views/ManagerViews';
 import EmployeeViews from './views/EmployeeViews';
 import SpreadsheetTool from './components/SpreadsheetTool';
 import CreditCardTool from './components/CreditCardTool';
+import VendorBillsTool from './components/VendorBillsTool';
 import { LogoIcon } from './components/Logo';
 
 export default function App() {
@@ -241,7 +242,7 @@ export default function App() {
             // Guard: Restrict spreadsheet utility to Finance only, credit card utility to Finance & Director
             if (viewId === 'spreadsheet_tool' && user.role !== 'Finance') {
               setCurrentView(getDefaultView(user.role));
-            } else if (viewId === 'credit_card_tool' && user.role !== 'Finance' && user.role !== 'Director') {
+            } else if ((viewId === 'credit_card_tool' || viewId === 'vendor_bills') && user.role !== 'Finance' && user.role !== 'Director') {
               setCurrentView(getDefaultView(user.role));
             } else {
               setCurrentView(viewId);
@@ -304,12 +305,23 @@ export default function App() {
                 </div>
               )}
 
+            {/* Vendor Bills (Finance full CRUD, Director view-only) */}
+            {currentView === 'vendor_bills' &&
+              (user.role === 'Finance' || user.role === 'Director') && (
+                <div className="space-y-4">
+                  <div className="bg-slate-900 border border-slate-800 rounded-lg p-2 overflow-hidden">
+                    <VendorBillsTool readOnly={user.role !== 'Finance'} />
+                  </div>
+                </div>
+              )}
+
             {/* Director & Finance Views */}
             {(user.role === 'Director' || user.role === 'Admin' || user.role === 'Finance') &&
               currentView !== 'profile' &&
               currentView !== 'notifications' &&
               currentView !== 'spreadsheet_tool' &&
-              currentView !== 'credit_card_tool' && (
+              currentView !== 'credit_card_tool' &&
+              currentView !== 'vendor_bills' && (
                 <AdminViews
                   currentView={currentView}
                   onNavigate={setCurrentView}
