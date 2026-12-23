@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 
 export default function Modal({ isOpen, onClose, title, children, maxWidth = 'max-w-xl' }) {
   const modalRef = useRef(null);
+  const mouseDownTargetRef = useRef(null);
 
   useEffect(() => {
     function handleKeyDown(e) {
@@ -28,8 +29,14 @@ export default function Modal({ isOpen, onClose, title, children, maxWidth = 'ma
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
+      onMouseDown={(e) => {
+        mouseDownTargetRef.current = e.target;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (mouseDownTargetRef.current === e.currentTarget && e.target === e.currentTarget) {
+          onClose();
+        }
+        mouseDownTargetRef.current = null;
       }}
     >
       <div

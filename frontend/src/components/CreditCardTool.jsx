@@ -4,7 +4,7 @@ import {
   Upload, Download, Plus, Trash2, Edit2, Search,
   CreditCard, IndianRupee, TrendingUp, TrendingDown,
   PieChart, Table, CheckCircle2, AlertCircle, X,
-  Eye, FileDown, RefreshCw, Archive, ExternalLink, Calendar,
+  Paperclip, FileDown, RefreshCw, Archive, ExternalLink, Calendar,
 } from 'lucide-react';
 import TablePagination from './TablePagination';
 
@@ -897,7 +897,7 @@ export default function CreditCardTool({ readOnly = false }) {
                               className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 text-[11px]"
                               title={tx.attachment.name}
                             >
-                              <Eye className="w-3.5 h-3.5" />
+                              <Paperclip className="w-3.5 h-3.5" />
                             </button>
                           ) : (
                             <span className="text-slate-600">—</span>
