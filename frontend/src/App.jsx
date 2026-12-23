@@ -65,25 +65,23 @@ export default function App() {
     return () => window.removeEventListener('pettycash:unauthorized', handleUnauthorized);
   }, [addToast]);
 
-  // Check existing session on boot
+  // Check existing session on boot (via HttpOnly session cookie)
   useEffect(() => {
     async function verifySession() {
-      const token = api.getAuthToken();
-      if (!token) {
-        setAuthChecking(false);
-        return;
-      }
       try {
         const me = await api.getMe();
         if (me && me.id) {
           setUser(me);
+          api.setCurrentUser(me);
           setCurrentView(getInitialViewForRole(me.role));
         } else {
           api.setAuthToken(null);
+          api.setCurrentUser(null);
           setUser(null);
         }
       } catch (e) {
         api.setAuthToken(null);
+        api.setCurrentUser(null);
         setUser(null);
       } finally {
         setAuthChecking(false);
