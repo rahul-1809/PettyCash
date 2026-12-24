@@ -49,7 +49,7 @@ import Modal from '../components/Modal';
 import TablePagination from '../components/TablePagination';
 import FinanceCharts from '../components/FinanceCharts';
 
-export default function AdminViews({ currentView, onNavigate, addToast, user }) {
+export default function AdminViews({ currentView, refreshTick = 0, onNavigate, addToast, user }) {
   const isDirector = user?.role === 'Director' || user?.role === 'Admin';
   const isFinance = user?.role === 'Finance';
   const [loading, setLoading] = useState(false);
@@ -135,7 +135,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
   const [directExpPurpose, setDirectExpPurpose] = useState('');
   const [directExpNotes, setDirectExpNotes] = useState('');
   const [directExpApprovedBy, setDirectExpApprovedBy] = useState('');
-  const [directExpRequestedBy, setDirectExpRequestedBy] = useState('');
+  const [directExpRequestedBy, setDirectExpRequestedBy] = useState(user?.username || '');
   const [directExpensesList, setDirectExpensesList] = useState([]);
   const [directExpPage, setDirectExpPage] = useState(1);
   const [directExpPageSize, setDirectExpPageSize] = useState(10);
@@ -324,7 +324,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
 
   useEffect(() => {
     loadData();
-  }, [currentView, reportMonth, reportRangeMode, reportStartAt, reportEndAt]);
+  }, [currentView, refreshTick, reportMonth, reportRangeMode, reportStartAt, reportEndAt]);
 
   // Reset pagination on filter adjustments
   useEffect(() => {
@@ -628,10 +628,13 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
     }
     try {
       setIsSubmitting(true);
-      await api.updateCashBalance(bal);
+      const updated = await api.updateCashBalance(bal);
+      if (updated && typeof updated === 'object') {
+        setCashBalance(updated);
+      }
       addToast({ type: 'success', message: 'Petty cash opening balance configured.' });
       setBalanceModalOpen(false);
-      loadData();
+      await loadData(true);
     } catch (err) {
       addToast({ type: 'error', message: err.message });
     } finally {
@@ -1284,11 +1287,11 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
               <div className="text-xs font-medium text-slate-400 uppercase tracking-wider mb-1">
                 Petty Cash Vault Balance
               </div>
-              <div className="text-2xl font-extrabold text-emerald-400">
-                ₹{cashBalance?.current_balance ? parseFloat(cashBalance.current_balance).toFixed(2) : '0.00'}
+              <div className={`text-2xl font-extrabold ${(Number(cashBalance?.current_balance ?? 0)) < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                {formatReportCurrency(cashBalance?.current_balance ?? 0)}
               </div>
               <div className="text-[11px] text-slate-400 mt-1">
-                Min reserve: ₹{cashBalance?.minimum_balance || '0.00'}
+                Min reserve: {formatReportCurrency(cashBalance?.minimum_balance ?? 0)}
               </div>
             </div>
 
@@ -2151,14 +2154,14 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
               <table className="w-full text-left text-xs text-slate-200">
               <thead className="bg-slate-950 text-slate-400 uppercase tracking-wider text-[10px] border-b border-slate-800">
                 <tr>
-                  <th className="p-3">Receipt Date</th>
+                  <th className="p-3 whitespace-nowrap">Receipt Date</th>
                   <th className="p-3">Description</th>
-                  <th className="p-3">Category</th>
+                  <th className="p-3 whitespace-nowrap">Category</th>
                   <th className="p-3">Project</th>
                   <th className="p-3">Ledger</th>
-                  <th className="p-3 text-right">Receipt Amount</th>
-                  <th className="p-3">Direct Post Status</th>
-                  <th className="p-3 text-right">Actions</th>
+                  <th className="p-3 text-right whitespace-nowrap">Receipt Amount</th>
+                  <th className="p-3 whitespace-nowrap">Status</th>
+                  <th className="p-3 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
@@ -2173,25 +2176,25 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                     .slice((receiptsPage - 1) * receiptsPageSize, receiptsPage * receiptsPageSize)
                     .map((rc) => (
                     <tr key={rc.id} className="hover:bg-slate-800/40">
-                      <td className="p-3 font-mono">{rc.receipt_date}</td>
+                      <td className="p-3 font-mono whitespace-nowrap">{formatDateDDMMYYYY(rc.receipt_date)}</td>
                       <td className="p-3 font-medium text-slate-100">{rc.description}</td>
-                      <td className="p-3">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">
+                      <td className="p-3 whitespace-nowrap">
+                        <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 whitespace-nowrap">
                           {rc.category_name || 'Cash replenishment'}
                         </span>
                       </td>
                       <td className="p-3 text-slate-400">{rc.project_name || 'Petty Cash HQ'}</td>
                       <td className="p-3 text-slate-400">{rc.ledger_name || 'Company Receipts'}</td>
-                      <td className="p-3 text-right font-mono font-bold text-emerald-400">
-                        +₹{parseFloat(rc.amount).toFixed(2)}
+                      <td className="p-3 text-right font-mono font-bold text-emerald-400 whitespace-nowrap">
+                        +{formatReportCurrency(rc.amount)}
                       </td>
-                      <td className="p-3">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                      <td className="p-3 whitespace-nowrap">
+                        <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${
                           rc.is_reversed
                             ? 'bg-rose-950 text-rose-300 border border-rose-800'
                             : 'bg-emerald-950 text-emerald-300 border border-emerald-800'
                         }`}>
-                          {rc.is_reversed ? 'REVERSED' : 'DIRECTLY POSTED'}
+                          {rc.is_reversed ? 'REVERSED' : 'POSTED'}
                         </span>
                       </td>
                       <td className="p-3 text-right">
@@ -2260,7 +2263,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                         </span>
                       </div>
                       <div className="text-xs text-slate-400 mt-1">
-                        Employee: <strong className="text-slate-300">{reqItem.requester_username || reqItem.requester_id}</strong> • Date: {reqItem.request_date} • Category: {reqItem.category}
+                        Employee: <strong className="text-slate-300">{reqItem.requester_username || reqItem.requester_id}</strong> • Date: {reqItem.request_date} • Category: {reqItem.category_name || reqItem.category || '—'}
                       </div>
                     </div>
                     <div className="text-right">
@@ -2619,7 +2622,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                             </div>
                           </td>
                           <td className="py-2 px-3 border border-slate-800"></td>
-                          <td className="py-2 px-3 border border-slate-800 text-right font-bold text-rose-400">
+                          <td className={`py-2 px-3 border border-slate-800 text-right font-bold ${(Number(monthlyReport.opening_balance ?? 0)) < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
                             {formatReportCurrency(monthlyReport.opening_balance)}
                           </td>
                         </tr>
@@ -2665,7 +2668,9 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                               onClick={() => openReportDrilldown('Grand Total', 'payment', monthlyReport.total_payments)}
                               className="font-bold text-amber-400 hover:underline cursor-pointer"
                             >
-                              -{formatReportCurrency(monthlyReport.total_payments)}
+                              {Math.abs(Number(monthlyReport.total_payments ?? 0)) < 0.005
+                                ? formatReportCurrency(0)
+                                : `-${formatReportCurrency(monthlyReport.total_payments)}`}
                             </button>
                           </td>
                         </tr>
@@ -2794,7 +2799,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                       <th className="py-2.5 px-3 border border-slate-800">Supportings</th>
                       <th className="py-2.5 px-3 border border-slate-800">Notes</th>
                       {isFinance && (
-                        <th className="py-2.5 px-3 border border-slate-800 text-right">Action</th>
+                        <th className="py-2.5 px-3 border border-slate-800 border-l-slate-700 text-right sticky right-0 z-20 bg-slate-950 shadow-[-4px_0_8px_rgba(0,0,0,0.35)]">Action</th>
                       )}
                     </tr>
                   </thead>
@@ -2869,7 +2874,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                             {tx.notes || '—'}
                           </td>
                           {isFinance && (
-                            <td className="py-2 px-3 border border-slate-800 text-right font-sans whitespace-nowrap">
+                            <td className="py-2 px-3 border border-slate-800 border-l-slate-700 text-right font-sans whitespace-nowrap sticky right-0 z-10 bg-slate-900 shadow-[-4px_0_8px_rgba(0,0,0,0.35)]">
                               <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
@@ -3145,7 +3150,7 @@ export default function AdminViews({ currentView, onNavigate, addToast, user }) 
                             {tx.notes || '—'}
                           </td>
                           {isFinance && (
-                            <td className="py-2 px-3 border border-slate-800 text-right font-sans whitespace-nowrap">
+                            <td className="py-2 px-3 border border-slate-800 border-l-slate-700 text-right font-sans whitespace-nowrap sticky right-0 z-10 bg-slate-900 shadow-[-4px_0_8px_rgba(0,0,0,0.35)]">
                               <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"

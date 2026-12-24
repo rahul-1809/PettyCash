@@ -90,9 +90,17 @@ _REPORT_CACHE_TTL: float = 60.0  # Cache reports for 60 seconds
 
 
 def invalidate_report_cache() -> None:
-    """Purge in-memory cached report calculations and business metrics."""
+    """Purge in-memory cached report calculations, domain cash summaries, and business metrics."""
     global _REPORT_CACHE
     _REPORT_CACHE.clear()
+    try:
+        try:
+            from backend.domain_repository import invalidate_domain_cache
+        except ImportError:
+            from domain_repository import invalidate_domain_cache
+        invalidate_domain_cache()
+    except Exception:
+        pass
     try:
         try:
             from backend.operations_service import invalidate_metrics_cache

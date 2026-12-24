@@ -24,7 +24,7 @@ import { api } from '../api';
 import Modal from '../components/Modal';
 import TablePagination from '../components/TablePagination';
 
-export default function ManagerViews({ currentView, onNavigate, addToast, user }) {
+export default function ManagerViews({ currentView, refreshTick = 0, onNavigate, addToast, user }) {
   const [loading, setLoading] = useState(false);
   const [requests, setRequests] = useState(() => {
     try {
@@ -133,7 +133,7 @@ export default function ManagerViews({ currentView, onNavigate, addToast, user }
 
   useEffect(() => {
     loadData();
-  }, [currentView, reportMonth, reportRangeMode, reportStartAt, reportEndAt]);
+  }, [currentView, refreshTick, reportMonth, reportRangeMode, reportStartAt, reportEndAt]);
 
   const assignedFinance = financeAssignments.find(
     (fa) => fa.manager_id === user?.id && fa.status === 'APPROVED'

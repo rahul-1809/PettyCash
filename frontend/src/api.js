@@ -187,14 +187,14 @@ export const api = {
     request('/auth/change-password', { method: 'POST', body: { current_password, new_password } }),
 
   // ── Users & Assignments
-  listUsers: (includeInactive = true) => request(`/users?include_inactive=${includeInactive}`),
+  listUsers: (includeInactive = true) => request(`/users?include_inactive=${includeInactive}`, { noCache: true }),
   provisionUser: (username, email, role) =>
     request('/users', { method: 'POST', body: { username, email, role } }),
   generateUserToken: (userId) => request(`/users/${userId}/token`, { method: 'POST' }),
   deactivateUser: (userId) => request(`/users/${userId}/deactivate`, { method: 'POST' }),
   reactivateUser: (userId) => request(`/users/${userId}/reactivate`, { method: 'POST' }),
   deleteUser: (userId) => request(`/users/${userId}`, { method: 'DELETE' }),
-  listAssignments: () => request('/assignments'),
+  listAssignments: () => request('/assignments', { noCache: true }),
   createAssignment: (manager_id, employee_id) =>
     request('/assignments', { method: 'POST', body: { manager_id, employee_id } }),
   reviewAssignment: (assignment_id, decision, reason) =>
@@ -202,7 +202,7 @@ export const api = {
       method: 'POST',
       body: { decision, reason },
     }),
-  listFinanceAssignments: () => request('/finance-assignments'),
+  listFinanceAssignments: () => request('/finance-assignments', { noCache: true }),
   createFinanceAssignment: (finance_user_id, manager_id) =>
     request('/finance-assignments', { method: 'POST', body: { finance_user_id, manager_id } }),
   deleteFinanceAssignment: (assignment_id) =>
@@ -211,12 +211,12 @@ export const api = {
     request('/finance/direct-expense', { method: 'POST', body: payload }),
 
   // ── Master Data
-  getProjects: () => request('/projects'),
+  getProjects: () => request('/projects', { noCache: true }),
   createProject: (name) => request('/projects', { method: 'POST', body: { name } }),
   updateProjectStatus: (id, is_active) =>
     request(`/projects/${id}`, { method: 'PATCH', body: { is_active } }),
   deleteProject: (id) => request(`/projects/${id}`, { method: 'DELETE' }),
-  getLedgers: () => request('/ledgers'),
+  getLedgers: () => request('/ledgers', { noCache: true }),
   createLedger: (name) => request('/ledgers', { method: 'POST', body: { name } }),
   updateLedgerStatus: (id, is_active) =>
     request(`/ledgers/${id}`, { method: 'PATCH', body: { is_active } }),
@@ -227,7 +227,7 @@ export const api = {
     request(`/categories/${id}`, { method: 'PATCH', body: { is_active } }),
 
   // ── Cash Balance & Controls
-  getCashBalance: () => request('/cash-balance'),
+  getCashBalance: () => request('/cash-balance', { noCache: true }),
   updateCashBalance: (opening_balance) =>
     request('/cash-balance', { method: 'PUT', body: { opening_balance } }),
 
@@ -245,7 +245,7 @@ export const api = {
   listRequests: (limit = null, offset = 0) => {
     let url = '/requests';
     if (limit) url += `?limit=${limit}&offset=${offset}`;
-    return request(url);
+    return request(url, { noCache: true });
   },
   getRequest: (id) => request(`/requests/${id}`),
   createDraft: (data) => request('/requests', { method: 'POST', body: data }),
@@ -278,7 +278,7 @@ export const api = {
   getSupportingFileDownloadUrl: (fileId) => `${API_BASE}/supporting-files/${fileId}`,
 
   // ── Periods
-  listFinancialPeriods: () => request('/financial-periods'),
+  listFinancialPeriods: () => request('/financial-periods', { noCache: true }),
   createFinancialPeriod: (period_start, period_end) =>
     request('/financial-periods', { method: 'POST', body: { period_start, period_end } }),
   closeFinancialPeriod: (id) => request(`/financial-periods/${id}/close`, { method: 'POST' }),

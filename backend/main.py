@@ -1295,6 +1295,14 @@ def configure_cash_balance(
                     after={"opening_balance": str(req.opening_balance)},
                 )
             connection.commit()
+        try:
+            from backend.domain_repository import invalidate_domain_cache
+            from backend.report_service import invalidate_report_cache
+        except ImportError:
+            from domain_repository import invalidate_domain_cache
+            from report_service import invalidate_report_cache
+        invalidate_domain_cache()
+        invalidate_report_cache()
         return get_cash_balance()
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

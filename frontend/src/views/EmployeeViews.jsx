@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   PlusCircle,
   FileClock,
@@ -20,8 +20,9 @@ import { api } from '../api';
 import Modal from '../components/Modal';
 import TablePagination from '../components/TablePagination';
 
-export default function EmployeeViews({ currentView, onNavigate, addToast, user }) {
+export default function EmployeeViews({ currentView, refreshTick = 0, onNavigate, addToast, user }) {
   const [loading, setLoading] = useState(false);
+  const loadSeqRef = useRef(0);
   const [requests, setRequests] = useState(() => {
     try {
       const c = localStorage.getItem(`pc_emp_reqs_${user?.id}`);
@@ -60,6 +61,7 @@ export default function EmployeeViews({ currentView, onNavigate, addToast, user 
   const [submittingPostingId, setSubmittingPostingId] = useState(null);
 
   const loadAllData = async () => {
+    const seq = ++loadSeqRef.current;
     try {
       setLoading(true);
       const [reqData, projData, ledgData, assignData] = await Promise.all([
@@ -68,6 +70,7 @@ export default function EmployeeViews({ currentView, onNavigate, addToast, user 
         api.getLedgers(),
         api.listAssignments(),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setRequests(reqData || []);
       try {
         localStorage.setItem(`pc_emp_reqs_${user?.id}`, JSON.stringify(reqData || []));
@@ -94,7 +97,7 @@ export default function EmployeeViews({ currentView, onNavigate, addToast, user 
 
   useEffect(() => {
     loadAllData();
-  }, [currentView]);
+  }, [currentView, refreshTick]);
 
   // Derived counts
   const drafts = requests.filter(
@@ -567,21 +570,21 @@ export default function EmployeeViews({ currentView, onNavigate, addToast, user 
                     <div>
                       <div className="font-semibold text-slate-100 text-sm">{d.purpose}</div>
                       <div className="text-[11px] text-slate-400 mt-0.5">
-                        {d.request_date} • {d.project_name || 'Project'} • {d.category}
+                        {d.request_date} • {d.project_name || 'Project'}{(d.category_name || d.category) ? ` • ${d.category_name || d.category}` : ''}
                       </div>
                     </div>
                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                      d.status === 'RETURNED_FOR_CORRECTION'
+                      d.status === 'RETURNED_FOR_CORRECTION' || d.change_reason
                         ? 'bg-amber-950 text-amber-300 border border-amber-800'
                         : 'bg-slate-800 text-slate-300'
                     }`}>
-                      {d.status}
+                      {d.status === 'DRAFT' && d.change_reason ? 'CHANGES REQUESTED' : d.status}
                     </span>
                   </div>
 
-                  {d.status === 'RETURNED_FOR_CORRECTION' && d.decision_reason && (
+                  {(d.change_reason || (d.status === 'RETURNED_FOR_CORRECTION' && d.decision_reason)) && (
                     <div className="p-2.5 rounded bg-amber-950/40 border border-amber-900 text-amber-200 text-xs">
-                      <strong>Feedback:</strong> {d.decision_reason}
+                      <strong>Feedback:</strong> {d.change_reason || d.decision_reason}
                     </div>
                   )}
 

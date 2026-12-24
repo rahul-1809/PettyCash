@@ -18,6 +18,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [currentView, setCurrentView] = useState('dashboard');
+  const [refreshTick, setRefreshTick] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toasts, setToasts] = useState([]);
   const [badges, setBadges] = useState({
@@ -239,9 +240,11 @@ export default function App() {
 
             // Guard: Restrict spreadsheet utility to Finance only, credit card utility to Finance & Director
             if (viewId === 'spreadsheet_tool' && user.role !== 'Finance') {
-              setCurrentView(getDefaultView(user.role));
+              setCurrentView(getInitialViewForRole(user.role));
             } else if ((viewId === 'credit_card_tool' || viewId === 'vendor_bills') && user.role !== 'Finance' && user.role !== 'Director') {
-              setCurrentView(getDefaultView(user.role));
+              setCurrentView(getInitialViewForRole(user.role));
+            } else if (viewId === currentView) {
+              setRefreshTick((t) => t + 1);
             } else {
               setCurrentView(viewId);
             }
@@ -322,6 +325,7 @@ export default function App() {
               currentView !== 'vendor_bills' && (
                 <AdminViews
                   currentView={currentView}
+                  refreshTick={refreshTick}
                   onNavigate={setCurrentView}
                   addToast={addToast}
                   user={user}
@@ -335,6 +339,7 @@ export default function App() {
               currentView !== 'spreadsheet_tool' && (
                 <ManagerViews
                   currentView={currentView}
+                  refreshTick={refreshTick}
                   onNavigate={setCurrentView}
                   addToast={addToast}
                   user={user}
@@ -348,6 +353,7 @@ export default function App() {
               currentView !== 'spreadsheet_tool' && (
                 <EmployeeViews
                   currentView={currentView}
+                  refreshTick={refreshTick}
                   onNavigate={setCurrentView}
                   addToast={addToast}
                   user={user}

@@ -329,13 +329,19 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     @staticmethod
     def _client_ip(request: Request) -> str:
-        forwarded_for = request.headers.get("X-Forwarded-For")
-        if forwarded_for:
-            return forwarded_for.split(",")[0].strip()
+        trust_proxy = os.getenv("TRUST_PROXY_HEADERS", "").strip().lower() in ("1", "true", "yes")
+        if trust_proxy:
+            forwarded_for = request.headers.get("X-Forwarded-For")
+            if forwarded_for:
+                return forwarded_for.split(",")[0].strip()
         return request.client.host if request.client else "127.0.0.1"
 
     @staticmethod
-    def _check_db_lockout(login_key: str, now_epoch: float) -> Optional[int]:
+    def _check_db_lockout(login_key: str, now_epoch: float) -> tuple[str, Optional[int]]:
+        """Check login lockout state in DB.
+
+        Returns ("locked", retry_after), ("open", None), or ("error", None).
+        """
         try:
             try:
                 from backend import database
@@ -348,10 +354,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     (login_key,),
                 ).fetchone()
                 if row and row["locked_until"] and now_epoch < float(row["locked_until"]):
-                    return max(1, int(float(row["locked_until"]) - now_epoch))
+                    return ("locked", max(1, int(float(row["locked_until"]) - now_epoch)))
+                return ("open", None)
         except Exception:
-            pass
-        return None
+            return ("error", None)
 
     @staticmethod
     def _record_db_login_outcome(login_key: str, success: bool, now_epoch: float) -> None:
@@ -424,16 +430,28 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         # Dedicated login brute-force and lockout protection (F-12)
         if path == "/api/auth/login" and request.method == "POST":
-            login_key = f"login:{client_key}"
-            db_retry = self._check_db_lockout(login_key, now_epoch)
-            if db_retry is not None:
+            login_email = ""
+            try:
+                raw_body = await request.body()
+                if raw_body:
+                    parsed = json.loads(raw_body.decode("utf-8", errors="ignore"))
+                    if isinstance(parsed, dict) and parsed.get("email"):
+                        login_email = str(parsed["email"]).strip().lower()
+            except Exception:
+                login_email = ""
+            login_key = f"login:{client_key}:{login_email}" if login_email else f"login:{client_key}"
+            db_status, db_retry = self._check_db_lockout(login_key, now_epoch)
+            if db_status == "locked" and db_retry is not None:
                 logger.warning(f"Login attempt rejected due to active DB lockout for {login_key}")
                 return JSONResponse(
                     status_code=429,
                     content={"detail": f"Account temporarily locked due to multiple failed login attempts. Retry in {db_retry} seconds."},
                     headers={"Retry-After": str(db_retry)},
                 )
-            if login_key in _LOGIN_LOCKOUTS:
+            elif db_status == "open":
+                # Keep in-memory cache consistent when DB lockout rows are cleared or expired.
+                _LOGIN_LOCKOUTS.pop(login_key, None)
+            elif db_status == "error" and login_key in _LOGIN_LOCKOUTS:
                 lockout_until = _LOGIN_LOCKOUTS[login_key]
                 if now < lockout_until:
                     retry_after = max(1, int(lockout_until - now))
