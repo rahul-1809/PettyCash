@@ -1,7 +1,7 @@
 // PettyCash Pro Service Worker (minimal network-first app shell)
 // Never caches /api/* requests so auth sessions and financial data stay fresh & private.
 
-const CACHE_NAME = 'pettycash-shell-v1';
+const CACHE_NAME = 'pettycash-shell-v2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
