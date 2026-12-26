@@ -100,9 +100,6 @@ export default function Logo({ size = 32, showWordmark = true, className = '' })
           <span className="text-base font-bold tracking-tight text-slate-50">
             Petty<span className="text-emerald-400">Cash</span>
           </span>
-          <span className="hidden sm:inline-block text-[10px] font-semibold tracking-wider uppercase px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-800/80">
-            v2.0
-          </span>
         </div>
       )}
     </div>
