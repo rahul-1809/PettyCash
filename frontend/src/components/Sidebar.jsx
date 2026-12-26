@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
+  Download,
   LayoutDashboard,
   Users,
   FolderTree,
@@ -28,6 +29,51 @@ export default function Sidebar({
   onClose,
   badges = {},
 }) {
+  const [deferredPrompt, setDeferredPrompt] = useState(null);
+  const [showIosTip, setShowIosTip] = useState(false);
+
+  const isStandalone =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.navigator?.standalone === true);
+
+  const isIosSafari =
+    typeof window !== 'undefined' &&
+    !isStandalone &&
+    /iphone|ipad|ipod/i.test(window.navigator?.userAgent || '') &&
+    /safari/i.test(window.navigator?.userAgent || '') &&
+    !/crios|fxios|edgios/i.test(window.navigator?.userAgent || '');
+
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    };
+    const onInstalled = () => {
+      setDeferredPrompt(null);
+      setShowIosTip(false);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      try {
+        await deferredPrompt.userChoice;
+      } catch (_) {}
+      setDeferredPrompt(null);
+      return;
+    }
+    if (isIosSafari) {
+      setShowIosTip((v) => !v);
+    }
+  };
   const directorNav = [
     { id: 'admin_dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'admin_reports', label: 'Reports & ZIP Exports', icon: FileSpreadsheet },
@@ -190,8 +236,27 @@ export default function Sidebar({
           })}
         </nav>
 
+        {/* Install App prompt (Android/Chrome or iOS Safari, hidden once installed) */}
+        {!isStandalone && (deferredPrompt || isIosSafari) && (
+          <div className="px-3 pt-2 pb-1 border-t border-slate-800/80 bg-slate-950/30">
+            <button
+              type="button"
+              onClick={handleInstallClick}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-emerald-300 bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-800/70 transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Install App
+            </button>
+            {showIosTip && (
+              <p className="mt-1.5 text-[11px] leading-snug text-slate-400 text-center">
+                Tap <strong className="text-slate-200">Share</strong> → <strong className="text-slate-200">Add to Home Screen</strong>
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Role footer indicator */}
-        <div className="p-3 border-t border-slate-800/80 bg-slate-950/40 text-[11px] text-slate-400 flex items-center justify-between">
+        <div className="p-3 border-t border-slate-800/80 bg-slate-950/40 text-[11px] text-slate-400 flex items-center justify-between safe-bottom">
           <span>Active Role</span>
           <span className="font-semibold text-slate-200">{role}</span>
         </div>

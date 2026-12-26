@@ -2930,5 +2930,13 @@ if os.path.exists(frontend_dist):
     def serve_frontend(full_path: str):
         file_path = os.path.join(frontend_dist, full_path)
         if os.path.exists(file_path) and os.path.isfile(file_path):
+            if full_path == "manifest.webmanifest":
+                return FileResponse(file_path, media_type="application/manifest+json")
+            if full_path == "sw.js":
+                return FileResponse(
+                    file_path,
+                    media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache"},
+                )
             return FileResponse(file_path)
         return FileResponse(os.path.join(frontend_dist, "index.html"))

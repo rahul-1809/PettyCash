@@ -192,7 +192,7 @@ export default function App() {
 
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-slate-100">
+      <div className="min-h-[100dvh] bg-slate-950 flex flex-col items-center justify-center text-slate-100 safe-top safe-bottom">
         <LogoIcon size={48} className="animate-pulse drop-shadow-[0_4px_16px_rgba(16,185,129,0.35)]" />
         <div className="mt-4 text-xs font-semibold text-slate-300 tracking-wide">
           Loading PettyCash workspace...
@@ -211,7 +211,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
+    <div className="min-h-[100dvh] bg-slate-950 text-slate-100 flex flex-col font-sans">
       {/* Top Header Navbar */}
       <Navbar
         user={user}
@@ -256,7 +256,7 @@ export default function App() {
         />
 
         {/* Main Workspace Area */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-slate-950">
+        <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 bg-slate-950 safe-bottom">
           <div className="max-w-7xl mx-auto">
             {/* Shared Profile & Settings View */}
             {currentView === 'profile' && (
